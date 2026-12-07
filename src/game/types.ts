@@ -102,6 +102,7 @@ export interface PlayerControlInput {
 }
 
 export interface BuggyState {
+  disconnected?: boolean;
   id: string;
   label: string;
   isHuman: boolean;

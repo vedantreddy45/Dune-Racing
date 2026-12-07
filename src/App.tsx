@@ -126,6 +126,14 @@ export default function App() {
       onWelcome: (cid) => {
         setMyClientId(cid);
       },
+      onConnectionChange: (connected) => {
+        if (connected) return;
+        setOnlineRoom(null);
+        setMyClientId(null);
+        setConnectingRoom(false);
+        setRoomError('Connection to the race server lost.');
+        actionsRef.current?.returnToTitle();
+      },
       onRoomJoined: (cid, room) => {
         setMyClientId(cid);
         setOnlineRoom(room);
@@ -220,7 +228,9 @@ export default function App() {
   // Automatically save finished human time(s) to leaderboard once on gameover
   useEffect(() => {
     if (phase !== 'gameover' || !hud || recordedRunRef.current) return;
-    const finishedHumans = hud.standings.filter((s) => s.isHuman && s.finishTime !== null);
+    const finishedHumans = hud.standings.filter((s) =>
+      s.isHuman && s.finishTime !== null && (hud.mode !== 'online' || s.id === myClientId),
+    );
     if (finishedHumans.length === 0) return;
     recordedRunRef.current = true;
 
@@ -249,7 +259,7 @@ export default function App() {
     setLeaderboard(currentEntries);
     saveLeaderboard(currentEntries);
     setSavedRank(bestRank);
-  }, [phase, hud, leaderboard]);
+  }, [phase, hud, leaderboard, myClientId]);
 
   const handleStartLocalRace = useCallback(() => {
     recordedRunRef.current = false;

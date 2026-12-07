@@ -139,12 +139,12 @@ const TRACK_CURVES: Record<
   },
 };
 
-function startFinishEnvelope(s: number, lengthMeters: number): number {
+function startFinishEnvelope(s: number, lengthMeters: number): [number, number] {
   const startT = Math.min(1, Math.max(0, (s - 15) / 85));
   const endT = Math.min(1, Math.max(0, (lengthMeters + 15 - s) / 85));
   const s1 = startT * startT * (3 - 2 * startT);
   const s2 = endT * endT * (3 - 2 * endT);
-  return Math.min(s1, s2);
+  return s1 <= s2 ? [s1, 6 * startT * (1 - startT) / 85] : [s2, -6 * endT * (1 - endT) / 85];
 }
 
 export function sampleTrackAt(
@@ -154,7 +154,7 @@ export function sampleTrackAt(
 ): TrackSample {
   const s = Math.max(-60, Math.min(lengthMeters + 220, rawS));
   const curve = TRACK_CURVES[trackId];
-  const env = startFinishEnvelope(s, lengthMeters);
+  const [env, envSlope] = startFinishEnvelope(s, lengthMeters);
 
   let x = 0;
   let dxds = 0;
@@ -162,7 +162,7 @@ export function sampleTrackAt(
     const val = Math.sin(s * h.freq + h.phase) - Math.sin(h.phase);
     const dval = Math.cos(s * h.freq + h.phase) * h.freq;
     x += h.amp * val * env;
-    dxds += h.amp * dval * env;
+    dxds += h.amp * (dval * env + val * envSlope);
   }
 
   let y = 0;
@@ -171,7 +171,7 @@ export function sampleTrackAt(
     const val = Math.sin(s * h.freq + h.phase) - Math.sin(h.phase);
     const dval = Math.cos(s * h.freq + h.phase) * h.freq;
     y += h.amp * val * env;
-    dyds += h.amp * dval * env;
+    dyds += h.amp * (dval * env + val * envSlope);
   }
 
   const dzds = -curve.zCompression;
@@ -217,13 +217,14 @@ export function worldToTrackCoord(
   let s = -z / curve.zCompression;
   s = Math.max(-50, Math.min(lengthMeters + 210, s));
 
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 6; i++) {
     const sample = sampleTrackAt(trackId, s, lengthMeters);
     const dx = x - sample.x;
     const dz = z - sample.z;
     const horizLen = Math.hypot(sample.tx, sample.tz) || 1;
     const along = (dx * sample.tx + dz * sample.tz) / horizLen;
-    s = Math.max(-50, Math.min(lengthMeters + 210, s + along));
+    const horizontalSpeed = curve.zCompression * horizLen / -sample.tz;
+    s = Math.max(-50, Math.min(lengthMeters + 210, s + along / horizontalSpeed));
   }
 
   const sample = sampleTrackAt(trackId, s, lengthMeters);
@@ -241,7 +242,8 @@ export function getTrackRamps(
   const ramps: TrackRamp[] = [];
   const offsetChoices = [0, -3.8, 3.8, -2.5, 2.5];
   let idx = 0;
-  for (let s = 210; s < lengthMeters - 180; s += 310) {
+  const spacing = trackId === 'pinecrest' ? 260 : trackId === 'saltflats' ? 415 : 310;
+  for (let s = 210; s < lengthMeters - 180; s += spacing) {
     const offset = offsetChoices[(idx + seed) % offsetChoices.length];
     ramps.push({
       s: s + seed * 15,
@@ -280,9 +282,10 @@ export function getTrackPickups(
 ): TrackPickupSpawn[] {
   const pickups: TrackPickupSpawn[] = [];
   let id = 1;
+  let row = 0;
   const step = trackId === 'saltflats' ? 175 : 190;
   for (let s = 115; s < lengthMeters - 130; s += step) {
-    const offsets = id % 2 === 1 ? [-4.6, 0, 4.6] : [-3.5, 3.5];
+    const offsets = row++ % 2 === 1 ? [-4.6, 0, 4.6] : [-3.5, 3.5];
     for (const offset of offsets) {
       pickups.push({ id: id++, s, offset });
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Flame, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, Zap } from 'lucide-react';
 import { formatRaceTime } from '../game/leaderboard';
 import { TRACKS } from '../game/tracks';
@@ -173,6 +173,34 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     setIsTouchDevice(Boolean(coarse));
   }, []);
 
+  const touchPointers = useRef(new Map<number, { throttle?: number; steer?: number; boost?: boolean }>());
+  useEffect(() => {
+    touchPointers.current.clear();
+  }, [hud.phase]);
+
+  function syncTouchControls() {
+    const active = Array.from(touchPointers.current.values()).reverse();
+    const boost = active.some((control) => control.boost);
+    onTouchInput?.({
+      boost,
+      throttle: active.find((control) => control.throttle !== undefined)?.throttle ?? (boost ? 1 : 0),
+      steer: active.find((control) => control.steer !== undefined)?.steer ?? 0,
+    });
+  }
+
+  function holdTouch(control: { throttle?: number; steer?: number; boost?: boolean }) {
+    return {
+      onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        touchPointers.current.set(event.pointerId, control);
+        syncTouchControls();
+      },
+      onLostPointerCapture: (event: React.PointerEvent<HTMLButtonElement>) => {
+        if (touchPointers.current.delete(event.pointerId)) syncTouchControls();
+      },
+    };
+  }
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none">
       {isSplit ? (
@@ -274,6 +302,15 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         </div>
       )}
 
+      {hud.phase === 'playing' && hud.graceRemaining !== null && (
+        <div className="fixed inset-x-0 top-24 flex justify-center" role="status">
+          <div className="hud-panel rounded-lg px-4 py-2 text-xs font-bold text-amber-200">
+            {hud.players[0]?.finished && !isSplit ? 'Finish recorded · ' : ''}
+            Race closes in {Math.ceil(hud.graceRemaining)}s
+          </div>
+        </div>
+      )}
+
       {/* Pause Modal */}
       {hud.phase === 'paused' && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 pointer-events-auto">
@@ -329,10 +366,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <button
               type="button"
               aria-label="Steer Left"
-              onPointerDown={() => onTouchInput({ steer: 1 })}
-              onPointerUp={() => onTouchInput({ steer: 0 })}
-              onPointerLeave={() => onTouchInput({ steer: 0 })}
-              onPointerCancel={() => onTouchInput({ steer: 0 })}
+              {...holdTouch({ steer: 1 })}
               className="hud-panel w-12 h-12 rounded-xl flex items-center justify-center text-white active:bg-orange-500 active:text-slate-950 touch-none"
             >
               <ChevronLeft className="w-6 h-6" />
@@ -340,10 +374,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <button
               type="button"
               aria-label="Steer Right"
-              onPointerDown={() => onTouchInput({ steer: -1 })}
-              onPointerUp={() => onTouchInput({ steer: 0 })}
-              onPointerLeave={() => onTouchInput({ steer: 0 })}
-              onPointerCancel={() => onTouchInput({ steer: 0 })}
+              {...holdTouch({ steer: -1 })}
               className="hud-panel w-12 h-12 rounded-xl flex items-center justify-center text-white active:bg-orange-500 active:text-slate-950 touch-none"
             >
               <ChevronRight className="w-6 h-6" />
@@ -362,10 +393,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <button
               type="button"
               aria-label="Boost"
-              onPointerDown={() => onTouchInput({ boost: true, throttle: 1 })}
-              onPointerUp={() => onTouchInput({ boost: false, throttle: 0 })}
-              onPointerLeave={() => onTouchInput({ boost: false, throttle: 0 })}
-              onPointerCancel={() => onTouchInput({ boost: false, throttle: 0 })}
+              {...holdTouch({ boost: true })}
               className="hud-panel w-10 h-11 rounded-xl flex items-center justify-center text-amber-400 active:bg-amber-400 active:text-slate-950 touch-none"
             >
               <Flame className="w-4 h-4" />
@@ -373,10 +401,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <button
               type="button"
               aria-label="Brake or Reverse"
-              onPointerDown={() => onTouchInput({ throttle: -1 })}
-              onPointerUp={() => onTouchInput({ throttle: 0 })}
-              onPointerLeave={() => onTouchInput({ throttle: 0 })}
-              onPointerCancel={() => onTouchInput({ throttle: 0 })}
+              {...holdTouch({ throttle: -1 })}
               className="hud-panel px-2.5 h-11 rounded-xl font-display font-bold text-xs text-slate-200 active:bg-rose-500 active:text-white touch-none"
             >
               BRK
@@ -384,10 +409,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <button
               type="button"
               aria-label="Gas"
-              onPointerDown={() => onTouchInput({ throttle: 1 })}
-              onPointerUp={() => onTouchInput({ throttle: 0 })}
-              onPointerLeave={() => onTouchInput({ throttle: 0 })}
-              onPointerCancel={() => onTouchInput({ throttle: 0 })}
+              {...holdTouch({ throttle: 1 })}
               className="w-14 h-12 rounded-xl bg-orange-500 text-slate-950 font-display font-bold text-sm active:bg-orange-400 touch-none"
             >
               GAS
@@ -409,7 +431,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               <span className="font-mono-num text-amber-300">
                 {formatRaceTime(hud.standings[0]?.finishTime ?? hud.elapsedTime)}
               </span>
-              {' · Opening Leaderboard...'}
+              {' · Results incoming'}
             </div>
           </div>
         </div>
@@ -477,7 +499,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                         {row.distanceMeters.toLocaleString()} m
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono-num font-bold text-orange-400">
-                        {row.finishTime !== null ? formatRaceTime(row.finishTime) : 'FINISHED'}
+                        {row.finishTime !== null ? formatRaceTime(row.finishTime) : 'DNF'}
                       </td>
                     </tr>
                   ))}

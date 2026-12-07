@@ -50,7 +50,7 @@ test('track spline maps world coordinates back to s and lateralOffset for 2km, 3
   for (const km of [2, 3, 5] as const) {
     const lengthMeters = distanceKmToMeters(km);
     for (const trackId of ['redrock', 'pinecrest', 'saltflats'] as const) {
-      for (const s of [0, 600, lengthMeters * 0.5, lengthMeters]) {
+      for (const s of [0, 45, 85, 600, lengthMeters * 0.5, lengthMeters - 45, lengthMeters]) {
         const world = trackToWorld(trackId, s, 4.5, lengthMeters);
         const mapped = worldToTrackCoord(trackId, world.x, world.z, lengthMeters);
         assert.ok(Math.abs(mapped.s - s) < 0.75, `${trackId} ${km}km at s=${s} mapped to ${mapped.s}`);
@@ -193,6 +193,52 @@ test('crossing finish line immediately ends race and stops car on the track', ()
 
   const gInfo = groundHeightAt('redrock', p1.x, p1.z, sim.ramps, 2000);
   assert.equal(gInfo.onRoad, true);
+});
+
+test('multiplayer finish gives remaining drivers time and accepts their finish', () => {
+  for (const mode of ['online', 'splitscreen'] as const) {
+    const sim = createRaceSimulation({
+      trackId: 'redrock', distanceKm: 2, mode, p1Config, p2Config,
+      humanSlots: mode === 'online' ? [
+        { id: 'one', label: 'One', humanIndex: 0, config: p1Config },
+        { id: 'two', label: 'Two', humanIndex: 1, config: p2Config },
+      ] : undefined,
+      maxOpponents: 2, fillWithAi: false, skipCountdown: true,
+    });
+    const humans = sim.buggies.filter((b) => b.isHuman);
+    assert.equal(humans.length, 2);
+    function cross(buggy: (typeof humans)[number], offset: number) {
+      const gate = trackToWorld('redrock', 1999, offset, 2000);
+      Object.assign(buggy, {
+        x: gate.x, y: gate.y, z: gate.z, yaw: gate.sample.yaw,
+        speed: 35, vx: -Math.sin(gate.sample.yaw) * 35, vz: -Math.cos(gate.sample.yaw) * 35,
+      });
+      stepRaceSimulation(sim, 0.05, [idleInput, idleInput]);
+    }
+
+    cross(humans[0], -4);
+    assert.equal(humans[0].finished, true);
+    assert.equal(humans[1].finished, false);
+    assert.equal(sim.allFinished, false);
+    assert.equal(sim.graceTimer, 25);
+
+    cross(humans[1], 4);
+    assert.equal(sim.allFinished, true);
+    assert.ok(humans[1].finishTime! > humans[0].finishTime!);
+    assert.equal(humans[1].rank, 2);
+  }
+});
+
+test('multiplayer grace expiry leaves an unfinished driver without a finish time', () => {
+  const sim = createRaceSimulation({
+    trackId: 'pinecrest', distanceKm: 2, mode: 'splitscreen',
+    p1Config, p2Config, maxOpponents: 2, fillWithAi: false, skipCountdown: true,
+  });
+  sim.graceTimer = 0.025;
+  stepRaceSimulation(sim, 0.05, [idleInput, idleInput]);
+  assert.equal(sim.allFinished, true);
+  assert.equal(sim.graceTimer, 0);
+  assert.equal(sim.buggies[1].finishTime, null);
 });
 
 test('leaderboard filters by track and distance (2km, 3km, 5km)', () => {

@@ -35,6 +35,7 @@ interface RoomInternal {
   members: Map<string, RoomMemberInfo>;
   inputs: Map<string, PlayerControlInput>;
   pendingItemPress: Map<string, boolean>;
+  lastInputMs: Map<string, number>;
   sim: RaceSimulation | null;
   tickTimer: NodeJS.Timeout | null;
   lastTickMs: number;
@@ -44,6 +45,21 @@ const rooms = new Map<string, RoomInternal>();
 const clients = new Map<string, ConnectedClient>();
 
 const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const clampAxis = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+
+function readConfig(value: unknown): BuggyConfig | null {
+  if (!value || typeof value !== 'object') return null;
+  const config = value as Partial<BuggyConfig>;
+  const isColor = (color: unknown) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
+  if (typeof config.name !== 'string' || !isColor(config.colorHex) || !isColor(config.accentHex) ||
+    !['striker', 'bruiser', 'dart'].includes(config.chassis ?? '') ||
+    !['knobby', 'paddle', 'mudder'].includes(config.tires ?? '') ||
+    !['lightbar', 'wing', 'spare'].includes(config.rig ?? '')) return null;
+  const { name, colorHex, accentHex, chassis, tires, rig } = config as BuggyConfig;
+  return { name: name.trim().slice(0, 20) || 'Driver', colorHex, accentHex, chassis, tires, rig };
+}
 
 function generateRoomKey(): string {
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -114,6 +130,9 @@ function removeClientFromRoom(client: ConnectedClient): void {
   room.members.delete(client.clientId);
   room.inputs.delete(client.clientId);
   room.pendingItemPress.delete(client.clientId);
+  room.lastInputMs.delete(client.clientId);
+  const buggy = room.sim?.buggies.find((b) => b.id === client.clientId);
+  if (room.status === 'racing' && buggy && !buggy.finished) buggy.disconnected = true;
 
   if (room.members.size === 0) {
     stopRoomLoop(room);
@@ -136,6 +155,7 @@ function serializeSimState(sim: RaceSimulation) {
     elapsedTime: sim.elapsedTime,
     countdownTimer: sim.countdownTimer,
     allFinished: sim.allFinished,
+    graceTimer: sim.graceTimer,
     hitstopTimer: sim.hitstopTimer,
     cameraTrauma: sim.cameraTrauma,
     buggies: sim.buggies.map((b) => ({
@@ -204,6 +224,7 @@ function startRoomRace(room: RoomInternal): void {
   room.lastTickMs = Date.now();
   room.inputs.clear();
   room.pendingItemPress.clear();
+  room.lastInputMs.clear();
 
   broadcastToRoom(room, {
     type: 'room:update',
@@ -231,33 +252,33 @@ function startRoomRace(room: RoomInternal): void {
   room.tickTimer = setInterval(() => {
     if (!room.sim || room.status !== 'racing') return;
     const now = Date.now();
-    const dt = Math.min(0.05, Math.max(0.01, (now - room.lastTickMs) / 1000));
+    const elapsed = Math.min(0.25, Math.max(0.001, (now - room.lastTickMs) / 1000));
     room.lastTickMs = now;
 
-    const orderedMembers = Array.from(room.members.values()).sort(
-      (a, b) => a.slotIndex - b.slotIndex,
-    );
-    const inputs: PlayerControlInput[] = orderedMembers.map((m) => {
-      const base = room.inputs.get(m.clientId) ?? {
-        throttle: 0,
-        steer: 0,
-        boost: false,
-        useItemJustPressed: false,
-      };
-      const itemPressed = room.pendingItemPress.get(m.clientId) === true;
-      room.pendingItemPress.set(m.clientId, false);
-      return {
-        throttle: Math.max(-1, Math.min(1, base.throttle)),
-        steer: Math.max(-1, Math.min(1, base.steer)),
-        boost: Boolean(base.boost),
-        useItemJustPressed: itemPressed,
-      };
-    });
+    const inputs: PlayerControlInput[] = [];
+    for (const buggy of room.sim.buggies) {
+      if (!buggy.isHuman || buggy.disconnected) continue;
+      const base = room.inputs.get(buggy.id);
+      const lastInput = room.lastInputMs.get(buggy.id) ?? 0;
+      const itemPressed = room.pendingItemPress.get(buggy.id) === true;
+      room.pendingItemPress.delete(buggy.id);
+      if (base && now - lastInput <= 500) {
+        inputs[buggy.humanIndex] = { ...base, useItemJustPressed: itemPressed };
+      }
+    }
 
-    stepRaceSimulation(room.sim, dt, inputs);
+    const events: RaceSimulation['events'] = [];
+    const steps = Math.ceil(elapsed / 0.025);
+    for (let step = 0; step < steps && !room.sim.allFinished; step++) {
+      stepRaceSimulation(room.sim, elapsed / steps, inputs);
+      events.push(...room.sim.events);
+      for (const input of inputs) {
+        if (input) input.useItemJustPressed = false;
+      }
+    }
     broadcastToRoom(room, {
       type: 'race:state',
-      state: serializeSimState(room.sim),
+      state: { ...serializeSimState(room.sim), events },
     });
 
     if (room.sim.allFinished) {
@@ -290,7 +311,7 @@ async function bootstrap() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
 
   wss.on('connection', (ws) => {
     const clientId = generateClientId();
@@ -299,6 +320,7 @@ async function bootstrap() {
 
     sendJson(ws, { type: 'welcome', clientId });
 
+    ws.on('error', () => ws.terminate());
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;
       try {
@@ -307,16 +329,21 @@ async function bootstrap() {
         return;
       }
 
+      if (!msg || typeof msg !== 'object') return;
       const type = msg.type;
+      const config = readConfig(msg.config);
+      if ((type === 'create_room' || type === 'join_room' || type === 'update_config') && !config) {
+        sendJson(ws, { type: 'room:error', message: 'Invalid vehicle configuration.' });
+        return;
+      }
       if (type === 'create_room') {
         removeClientFromRoom(client);
         const roomKey = generateRoomKey();
-        const maxOpp = Math.max(2, Math.min(5, Number(msg.maxOpponents) || 3));
+        const maxOpp = Math.max(2, Math.min(5, Math.round(Number(msg.maxOpponents)) || 3));
         const dist = ([2, 3, 5].includes(Number(msg.distanceKm)) ? Number(msg.distanceKm) : 3) as TrackDistanceKm;
         const trackId = (['redrock', 'pinecrest', 'saltflats'].includes(String(msg.trackId))
           ? String(msg.trackId)
           : 'redrock') as TrackId;
-        const config = msg.config as BuggyConfig;
 
         const room: RoomInternal = {
           roomKey,
@@ -329,6 +356,7 @@ async function bootstrap() {
           members: new Map(),
           inputs: new Map(),
           pendingItemPress: new Map(),
+          lastInputMs: new Map(),
           sim: null,
           tickTimer: null,
           lastTickMs: Date.now(),
@@ -337,7 +365,7 @@ async function bootstrap() {
         room.members.set(clientId, {
           clientId,
           slotIndex: 0,
-          config,
+          config: config!,
           isHost: true,
           ready: true,
         });
@@ -373,12 +401,11 @@ async function bootstrap() {
           removeClientFromRoom(client);
         }
 
-        const config = msg.config as BuggyConfig;
         if (!room.members.has(clientId)) {
           room.members.set(clientId, {
             clientId,
             slotIndex: room.members.size,
-            config,
+            config: config!,
             isHost: room.hostId === clientId,
             ready: true,
           });
@@ -397,7 +424,7 @@ async function bootstrap() {
         if (!room) return;
         const member = room.members.get(clientId);
         if (!member) return;
-        member.config = msg.config as BuggyConfig;
+        member.config = config!;
         broadcastToRoom(room, { type: 'room:update', room: serializeRoom(room) });
       } else if (type === 'update_settings') {
         if (!client.roomKey) return;
@@ -409,8 +436,8 @@ async function bootstrap() {
         if ([2, 3, 5].includes(Number(msg.distanceKm))) {
           room.distanceKm = Number(msg.distanceKm) as TrackDistanceKm;
         }
-        if (msg.maxOpponents !== undefined) {
-          room.maxOpponents = Math.max(2, Math.min(5, Number(msg.maxOpponents)));
+        if (typeof msg.maxOpponents === 'number' && Number.isFinite(msg.maxOpponents)) {
+          room.maxOpponents = Math.max(2, room.members.size - 1, Math.min(5, Math.round(msg.maxOpponents)));
         }
         if (msg.fillWithAi !== undefined) {
           room.fillWithAi = Boolean(msg.fillWithAi);
@@ -419,7 +446,7 @@ async function bootstrap() {
       } else if (type === 'start_race') {
         if (!client.roomKey) return;
         const room = rooms.get(client.roomKey);
-        if (!room || room.hostId !== clientId) return;
+        if (!room || room.hostId !== clientId || room.status === 'racing') return;
         startRoomRace(room);
       } else if (type === 'return_lobby') {
         if (!client.roomKey) return;
@@ -434,8 +461,13 @@ async function bootstrap() {
         const room = rooms.get(client.roomKey);
         if (!room || room.status !== 'racing') return;
         const inp = msg.input as PlayerControlInput;
-        room.inputs.set(clientId, inp);
-        if (inp.useItemJustPressed) {
+        if (!inp || typeof inp !== 'object') return;
+        room.inputs.set(clientId, {
+          throttle: clampAxis(inp.throttle), steer: clampAxis(inp.steer),
+          boost: inp.boost === true, useItemJustPressed: false,
+        });
+        room.lastInputMs.set(clientId, Date.now());
+        if (inp.useItemJustPressed === true && room.sim?.countdownTimer === 0) {
           room.pendingItemPress.set(clientId, true);
         }
       }

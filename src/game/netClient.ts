@@ -41,6 +41,7 @@ export interface ServerSimState {
   elapsedTime: number;
   countdownTimer: number;
   allFinished: boolean;
+  graceTimer: number | null;
   hitstopTimer: number;
   cameraTrauma: number[];
   buggies: ServerBuggySnapshot[];
@@ -99,33 +100,34 @@ export class MultiplayerClient {
       this.ws = ws;
 
       const timer = window.setTimeout(() => {
-        if (ws.readyState !== WebSocket.OPEN) {
-          ws.close();
-          this.connectPromise = null;
-          reject(new Error('WebSocket connection timed out'));
-        }
+        reject(new Error('WebSocket connection timed out'));
+        ws.close();
       }, 6000);
 
       ws.onopen = () => {
         window.clearTimeout(timer);
+        if (this.ws !== ws) return;
         this.connectPromise = null;
         this.listeners.onConnectionChange?.(true);
         resolve();
       };
 
       ws.onerror = () => {
-        window.clearTimeout(timer);
-        this.connectPromise = null;
-        this.listeners.onConnectionChange?.(false);
         reject(new Error('Failed to connect to multiplayer server'));
       };
 
       ws.onclose = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Connection to the multiplayer server closed'));
+        if (this.ws !== ws) return;
+        this.ws = null;
+        this.clientId = null;
         this.connectPromise = null;
         this.listeners.onConnectionChange?.(false);
       };
 
       ws.onmessage = (ev) => {
+        if (this.ws !== ws) return;
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
@@ -219,7 +221,10 @@ export class MultiplayerClient {
   }
 
   public disconnect(): void {
-    this.ws?.close();
+    const ws = this.ws;
     this.ws = null;
+    this.connectPromise = null;
+    this.clientId = null;
+    ws?.close();
   }
 }

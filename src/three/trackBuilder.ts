@@ -24,7 +24,7 @@ function buildRoadAndTerrainGeometry(
   const sStart = -50;
   // Extend road & terrain 180m past finish line so cars always remain on solid track
   const sEnd = lengthMeters + 180;
-  const step = 6;
+  const step = 3;
   const rows = Math.floor((sEnd - sStart) / step) + 1;
 
   const roadVerts: number[] = [];
@@ -181,7 +181,7 @@ export function buildTrackSceneContent(
   const roadMat = new THREE.MeshStandardMaterial({
     map: textures.roadMap,
     bumpMap: textures.roadBump,
-    bumpScale: 0.14,
+    bumpScale: 0.22,
     roughness: 0.88,
     metalness: 0.04,
   });
@@ -197,6 +197,39 @@ export function buildTrackSceneContent(
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
   group.add(roadMesh, terrainMesh);
+
+  // Contrasting paint follows both shoulders, including the road's banking and grade.
+  const edgePositions: number[] = [];
+  const edgeColors: number[] = [];
+  const edgeIndices: number[] = [];
+  const hazardColor = new THREE.Color(track.biome === 'salt' ? '#164768' : '#f7a524');
+  const lightColor = new THREE.Color(track.biome === 'salt' ? '#347e93' : '#fff2bc');
+  for (let s = 0; s < sim.lengthMeters; s += 9) {
+    const end = Math.min(s + 6, sim.lengthMeters);
+    const stripeColor = Math.floor(s / 9) % 3 === 0 ? hazardColor : lightColor;
+    for (const side of [-1, 1]) {
+      const base = edgePositions.length / 3;
+      for (const distance of [s, (s + end) / 2, end]) {
+        const offset = side * (track.halfWidth - 0.55);
+        for (const edge of [-0.17, 0.17]) {
+          const point = trackToWorld(sim.trackId, distance, offset + edge, sim.lengthMeters);
+          edgePositions.push(point.x, point.y + 0.04, point.z);
+          edgeColors.push(stripeColor.r, stripeColor.g, stripeColor.b);
+        }
+      }
+      for (let i = base; i < base + 4; i += 2) {
+        edgeIndices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+      }
+    }
+  }
+  const edgeGeo = new THREE.BufferGeometry();
+  edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgePositions, 3));
+  edgeGeo.setAttribute('color', new THREE.Float32BufferAttribute(edgeColors, 3));
+  edgeGeo.setIndex(edgeIndices);
+  const edgeMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  group.add(new THREE.Mesh(edgeGeo, edgeMat));
+  geometries.push(edgeGeo);
+  materials.push(edgeMat);
 
   // 2. Arches: Start (s=24), 1km milestones, and Finish at sim.lengthMeters
   group.add(
@@ -276,6 +309,10 @@ export function buildTrackSceneContent(
     rampShape.moveTo(0, 0);
     rampShape.lineTo(ramp.length, 0);
     rampShape.lineTo(ramp.length, ramp.height);
+    for (let segment = 7; segment >= 0; segment--) {
+      const t = segment / 8;
+      rampShape.lineTo(ramp.length * t, ramp.height * (0.55 * t * t + 0.45 * t));
+    }
     rampShape.closePath();
 
     const rampGeo = new THREE.ExtrudeGeometry(rampShape, {
@@ -410,26 +447,27 @@ export function buildTrackSceneContent(
 
   const pylonGeo = new THREE.CylinderGeometry(0.18, 0.22, 1.9, 6);
   const pylonMat = new THREE.MeshStandardMaterial({
-    color: '#f97316',
-    emissive: '#ea580c',
+    color: '#ffffff',
+    emissive: '#613c27',
     emissiveIntensity: 0.25,
     roughness: 0.45,
   });
   geometries.push(pylonGeo);
   materials.push(pylonMat);
 
-  const pylonPairs = Math.floor((sim.lengthMeters + 80) / 120);
+  const pylonPairs = Math.floor(sim.lengthMeters / 45);
   const pylonInst = new THREE.InstancedMesh(pylonGeo, pylonMat, pylonPairs * 2);
   let pIdx = 0;
   for (let i = 0; i < pylonPairs; i++) {
-    const s = 60 + i * 120;
+    const s = 22 + i * 45;
     for (const side of [-1, 1]) {
       const w = trackToWorld(sim.trackId, s, side * (track.halfWidth + 0.9), sim.lengthMeters);
       dummy.position.set(w.x, w.y + 0.95, w.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      pylonInst.setMatrixAt(pIdx++, dummy.matrix);
+      pylonInst.setMatrixAt(pIdx, dummy.matrix);
+      pylonInst.setColorAt(pIdx++, side < 0 ? lightColor : hazardColor);
     }
   }
   pylonInst.instanceMatrix.needsUpdate = true;

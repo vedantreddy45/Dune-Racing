@@ -133,7 +133,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -144,8 +144,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const scene = new THREE.Scene();
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnvironment = new RoomEnvironment();
+    const environmentTarget = pmremGenerator.fromScene(roomEnvironment, 0.04);
+    scene.environment = environmentTarget.texture;
+    roomEnvironment.dispose();
     pmremGenerator.dispose();
+
+    const skyCanvas = document.createElement('canvas');
+    skyCanvas.width = 32;
+    skyCanvas.height = 128;
+    const skyContext = skyCanvas.getContext('2d');
+    const skyTexture = new THREE.CanvasTexture(skyCanvas);
+    skyTexture.colorSpace = THREE.SRGBColorSpace;
+    skyTexture.mapping = THREE.EquirectangularReflectionMapping;
 
     const hemiLight = new THREE.HemisphereLight('#9ecae8', '#a65432', 0.72);
     scene.add(hemiLight);
@@ -195,7 +206,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const setupSceneForSim = (targetSim: RaceSimulation) => {
       const track = TRACKS[targetSim.trackId];
 
-      scene.background = new THREE.Color(track.skyColor);
+      if (skyContext) {
+        const gradient = skyContext.createLinearGradient(0, 0, 0, skyCanvas.height);
+        const zenith = new THREE.Color(track.skyColor).lerp(new THREE.Color('#274d78'), 0.72);
+        gradient.addColorStop(0, zenith.getStyle());
+        gradient.addColorStop(0.35, track.skyColor);
+        gradient.addColorStop(0.5, track.fogColor);
+        gradient.addColorStop(1, track.terrainColor);
+        skyContext.fillStyle = gradient;
+        skyContext.fillRect(0, 0, skyCanvas.width, skyCanvas.height);
+        // Three caches the cubemap generated from each equirectangular texture.
+        skyTexture.dispose();
+        skyTexture.needsUpdate = true;
+        scene.background = skyTexture;
+      } else {
+        scene.background = new THREE.Color(track.skyColor);
+      }
       scene.fog = new THREE.FogExp2(track.fogColor, track.fogDensity);
       hemiLight.color.set(track.hemiSkyColor);
       hemiLight.groundColor.set(track.hemiGroundColor);
@@ -298,6 +324,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       sim.elapsedTime = state.elapsedTime;
       sim.countdownTimer = state.countdownTimer;
       sim.allFinished = state.allFinished;
+      sim.graceTimer = state.graceTimer;
+      if (state.countdownTimer === 0) sim.lastCountdownTick = 0;
       sim.hitstopTimer = state.hitstopTimer;
       sim.cameraTrauma = state.cameraTrauma.slice();
       sim.hazards = state.hazards.map((h) => ({ ...h }));
@@ -368,6 +396,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       touchState.throttle = 0;
       touchState.steer = 0;
       touchState.boost = false;
+      if (propsRef.current.mode === 'online' && propsRef.current.phase === 'playing') {
+        propsRef.current.onSendOnlineInput({ throttle: 0, steer: 0, boost: false, useItemJustPressed: false });
+      }
     };
 
     const setPhase = (next: GamePhase) => {
@@ -527,6 +558,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (isTyping) return;
 
       const code = e.code;
+      if (e.repeat && ['Enter', 'Space', 'Escape', 'KeyP', 'KeyM', 'KeyR'].includes(code)) {
+        e.preventDefault();
+        return;
+      }
       const currentPhase = propsRef.current.phase;
 
       if (currentPhase === 'title') {
@@ -576,7 +611,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         e.preventDefault();
       }
 
-      if (!heldKeys.has(code)) {
+      if (!e.repeat && !heldKeys.has(code)) {
         if (code === 'Space' || code === 'KeyF') p1ItemJustPressed = true;
         if (code === 'Enter' || code === 'Period' || code === 'Numpad0') p2ItemJustPressed = true;
       }
@@ -627,7 +662,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         (heldKeys.has('KeyD') || (singleDevice && heldKeys.has('ArrowRight')) ? 1 : 0);
       const p1Throttle = keyThrottle !== 0 ? keyThrottle : touchState.throttle;
       const p1Steer = keySteer !== 0 ? keySteer : touchState.steer;
-      const p1Boost = heldKeys.has('ShiftLeft') || heldKeys.has('KeyE') || touchState.boost;
+      const p1Boost = heldKeys.has('ShiftLeft') || (singleDevice && heldKeys.has('ShiftRight')) || heldKeys.has('KeyE') || touchState.boost;
 
       const p2Throttle = (heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0);
       const p2Steer = (heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0);
@@ -651,6 +686,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let hudSyncAccum = 0;
     let onlineInputAccum = 0;
     let lastSentInputKey = '';
+    let onlinePredictionTime = 0;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -752,17 +788,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Smooth dead-reckoning between server ticks
         if (!sim.allFinished && sim.countdownTimer <= 0) {
+          const predictionStep = Math.min(dt, Math.max(0, 0.1 - onlinePredictionTime));
+          onlinePredictionTime += predictionStep;
           for (const b of sim.buggies) {
             if (!b.finished) {
-              b.x += b.vx * dt;
-              b.z += b.vz * dt;
-              b.wheelSpin += b.speed * dt * 2.1;
+              b.x += b.vx * predictionStep;
+              if (!b.grounded) b.y += b.vy * predictionStep;
+              b.z += b.vz * predictionStep;
+              b.wheelSpin += b.speed * predictionStep * 2.1;
             }
           }
         }
 
         // Apply authoritative server state snapshots
         if (pendingOnlineStates.length > 0) {
+          onlinePredictionTime = 0;
           const states = pendingOnlineStates;
           pendingOnlineStates = [];
           for (const st of states) {
@@ -814,9 +854,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       } else if (curPhase === 'playing') {
         const inputs = readHumanInputs(curMode);
-        stepRaceSimulation(sim, dt, inputs);
-        if (sim.events.length > 0) hadEvents = true;
-        emitSimEvents(sim.events);
+        const elapsed = Math.min(rawDt, 0.25);
+        const steps = Math.ceil(elapsed / 0.025);
+        for (let step = 0; step < steps && !sim.allFinished; step++) {
+          stepRaceSimulation(sim, elapsed / steps, inputs);
+          if (sim.events.length > 0) {
+            hadEvents = true;
+            emitSimEvents(sim.events);
+          }
+          for (const input of inputs) input.useItemJustPressed = false;
+        }
 
         for (const b of sim.buggies) {
           if (b.grounded && Math.abs(b.speed) > 10 && Math.random() < 0.45) {
@@ -1011,6 +1058,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', clearInputs);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      skyTexture.dispose();
+      environmentTarget.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

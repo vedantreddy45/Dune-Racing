@@ -203,8 +203,8 @@ export function createRaceSimulation(params: {
     hazards: [],
     shockwaves: [],
     elapsedTime: 0,
-    countdownTimer: skipCountdown ? 0 : 1.9,
-    lastCountdownTick: skipCountdown ? 0 : 4,
+    countdownTimer: skipCountdown ? 0 : 3,
+    lastCountdownTick: skipCountdown ? -1 : 4,
     hitstopTimer: 0,
     cameraTrauma: new Array(traumaCount).fill(0),
     graceTimer: null,
@@ -452,7 +452,7 @@ export function stepRaceSimulation(
 
   if (sim.countdownTimer > 0) {
     sim.countdownTimer = Math.max(0, sim.countdownTimer - dt);
-    const tick = sim.countdownTimer > 1.25 ? 3 : sim.countdownTimer > 0.65 ? 2 : sim.countdownTimer > 0.05 ? 1 : 0;
+    const tick = Math.ceil(sim.countdownTimer);
     if (tick !== sim.lastCountdownTick) {
       sim.lastCountdownTick = tick;
       sim.events.push({
@@ -471,6 +471,7 @@ export function stepRaceSimulation(
   }
 
   sim.elapsedTime += dt;
+  if (sim.graceTimer !== null) sim.graceTimer = Math.max(0, sim.graceTimer - dt);
 
   for (const p of sim.pickups) {
     if (p.cooldown > 0) p.cooldown = Math.max(0, p.cooldown - dt);
@@ -500,7 +501,13 @@ export function stepRaceSimulation(
     if (buggy.spinOutTimer > 0) buggy.spinOutTimer = Math.max(0, buggy.spinOutTimer - dt);
     buggy.suspensionCompression = Math.max(0, buggy.suspensionCompression - dt * 4.5);
 
-    // If finished, brake smoothly to a stop right on the finish runoff apron (never drive off track!)
+    if (buggy.disconnected) {
+      buggy.speed = buggy.vx = buggy.vy = buggy.vz = 0;
+      buggy.isBoosting = false;
+      continue;
+    }
+
+    // Keep finishers parked in the runoff area.
     if (buggy.finished) {
       buggy.isBoosting = false;
       buggy.speed = Math.max(0, buggy.speed - dt * 55);
@@ -549,9 +556,10 @@ export function stepRaceSimulation(
       buggy.yaw = wrapAngle(buggy.yaw + dt * 6.8);
     } else {
       const turnRate =
-        input.steer *
+        (buggy.steerAngle / 0.45) *
         buggy.stats.handling *
         (0.35 + 0.65 * speedRatio) *
+        (1 - 0.28 * Math.min(1, Math.abs(buggy.speed) / buggy.stats.topSpeed)) *
         reverseSign *
         (buggy.grounded ? 1.0 : 0.38);
       buggy.yaw = wrapAngle(buggy.yaw + turnRate * dt);
@@ -598,7 +606,7 @@ export function stepRaceSimulation(
     const gripFactor = buggy.grounded ? (groundInfo.onRoad ? 7.5 : 5.2) : 0.8;
     const targetVx = fx * buggy.speed;
     const targetVz = fz * buggy.speed;
-    const blend = Math.min(1, dt * gripFactor);
+    const blend = 1 - Math.exp(-dt * gripFactor);
     buggy.vx += (targetVx - buggy.vx) * blend;
     buggy.vz += (targetVz - buggy.vz) * blend;
 
@@ -628,7 +636,8 @@ export function stepRaceSimulation(
 
     if (buggy.grounded) {
       const slopeVy = (nextGround.groundY - prevGroundY) / Math.max(0.001, dt);
-      if (groundInfo.rampSlope > 0.08 && nextGround.rampSlope === 0 && buggy.speed > 14) {
+      if (groundInfo.rampSlope > 0.08 && nextGround.rampSlope === 0 &&
+        prevGroundY > nextGround.groundY + 0.5 && coordAfter.s > coordBefore.s && buggy.speed > 14) {
         buggy.vy = Math.max(6.2, buggy.speed * groundInfo.rampSlope * 1.15);
         buggy.y += buggy.vy * dt;
         buggy.grounded = false;
@@ -768,10 +777,13 @@ export function stepRaceSimulation(
       }
     }
 
-    // Finish Line check: clamp buggy at finish arch & stop immediately when human crosses
+    // Park finishers in the runoff area.
     if (buggy.s >= sim.lengthMeters) {
       buggy.finished = true;
-      buggy.finishTime = sim.elapsedTime;
+      const crossedAt = Math.max(0, Math.min(1,
+        (sim.lengthMeters - coordBefore.s) / Math.max(0.001, finalCoord.s - coordBefore.s),
+      ));
+      buggy.finishTime = sim.elapsedTime - dt * (1 - crossedAt);
       buggy.s = sim.lengthMeters;
       const finishPos = trackToWorld(sim.trackId, sim.lengthMeters + 4, buggy.lateralOffset, sim.lengthMeters);
       buggy.x = finishPos.x;
@@ -791,11 +803,11 @@ export function stepRaceSimulation(
         x: buggy.x,
         y: buggy.y,
         z: buggy.z,
-        value: sim.elapsedTime,
+        value: buggy.finishTime,
       });
 
-      if (buggy.isHuman) {
-        sim.allFinished = true;
+      if (sim.mode !== 'solo' && sim.graceTimer === null) {
+        sim.graceTimer = 25;
       }
     }
   }
@@ -806,7 +818,7 @@ export function stepRaceSimulation(
     for (let j = i + 1; j < sim.buggies.length; j++) {
       const a = sim.buggies[i];
       const b = sim.buggies[j];
-      if (Math.abs(a.y - b.y) > 2.2) continue;
+      if (a.finished || b.finished || a.disconnected || b.disconnected || Math.abs(a.y - b.y) > 2.2) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const dist = Math.hypot(dx, dz);
@@ -865,13 +877,17 @@ export function stepRaceSimulation(
     }
     if (a.finished) return -1;
     if (b.finished) return 1;
+    const connectionOrder = Number(Boolean(a.disconnected)) - Number(Boolean(b.disconnected));
+    if (connectionOrder !== 0) return connectionOrder;
     return b.s - a.s;
   });
   sorted.forEach((b, idx) => {
     b.rank = idx + 1;
   });
 
-  // If race just ended when a human crossed the finish line, freeze all remaining cars immediately
+  sim.allFinished = sim.buggies.filter((b) => b.isHuman).every((b) => b.finished || b.disconnected) || sim.graceTimer === 0;
+
+  // Freeze the field when the results are final.
   if (sim.allFinished) {
     for (const b of sim.buggies) {
       b.speed = 0;
@@ -888,16 +904,9 @@ export function buildHudSnapshot(
   phase: HudSnapshot['phase'],
   localHumanIndex?: number,
 ): HudSnapshot {
-  const countdownValue =
-    sim.countdownTimer > 1.25
-      ? 3
-      : sim.countdownTimer > 0.65
-        ? 2
-        : sim.countdownTimer > 0.05
-          ? 1
-          : sim.countdownTimer > 0
-            ? 0
-            : -1;
+  const countdownValue = sim.countdownTimer > 0
+    ? Math.ceil(sim.countdownTimer)
+    : sim.lastCountdownTick === 0 && sim.elapsedTime < 0.45 ? 0 : -1;
 
   const humans = sim.buggies
     .filter((b) =>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Globe, KeyRound, Play, SlidersHorizontal, Trophy, Users } from 'lucide-react';
-import { TRACK_LIST } from '../game/tracks';
+import { TRACK_LIST, TRACKS } from '../game/tracks';
 import {
   DISTANCE_OPTIONS,
   MainMode,
@@ -8,7 +8,6 @@ import {
   TrackDistanceKm,
   TrackId,
 } from '../game/types';
-import { TitleLogoSvg } from './SvgIcons';
 
 interface TitleOverlayProps {
   mainMode: MainMode;
@@ -53,16 +52,18 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onOpenGarage,
   onOpenLeaderboard,
 }) => {
+  const course = TRACKS[trackId];
   const isOnlineSetup = mainMode === 'multiplayer' && multiplayerKind === 'online';
   const opponentChoices = mainMode === 'multiplayer' ? [2, 3, 4, 5] : [1, 2, 3, 4, 5];
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6 overflow-y-auto">
-      {/* Upper-left Title Lockup & Race Setup */}
-      <div className="max-w-[445px] pointer-events-auto flex flex-col gap-2.5">
-        <TitleLogoSvg className="w-full max-w-[330px] h-auto drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)]" />
-
-        <div className="hud-panel rounded-xl p-3.5 flex flex-col gap-2.5">
+    <div className="race-menu fixed inset-0 z-10 overflow-y-auto">
+      <header className="race-menu-header">
+        <h1>DUNE <em>RACING</em></h1>
+      </header>
+      <div className="race-menu-layout">
+      <div className="race-setup pointer-events-auto">
+        <div className="race-setup-panel flex flex-col gap-3">
           {/* Solo vs Multiplayer */}
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#090c12] border border-white/10">
             <button
@@ -191,12 +192,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </div>
           </div>
 
-          {/* Off-Road Track Selector */}
+          {/* Race route selection */}
           <div className="flex flex-col gap-1">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {distanceKm} km Off-Road Track
+              Route
             </span>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="race-route-grid">
               {TRACK_LIST.map((track) => {
                 const selected = track.id === trackId;
                 return (
@@ -204,13 +205,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     key={track.id}
                     type="button"
                     onClick={() => onTrackChange(track.id)}
-                    className={`text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between gap-0.5 ${
-                      selected
-                        ? 'bg-orange-500/18 border-orange-400 text-white'
-                        : 'bg-[#090c12]/70 border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
-                    }`}
+                    className="race-route-button"
+                    aria-pressed={selected}
+                    style={{ '--route-accent': track.skyColor } as React.CSSProperties}
                   >
-                    <div className="font-display font-bold text-xs leading-tight truncate">
+                    <div className="font-display font-bold text-sm leading-tight">
                       {track.name}
                     </div>
                     <div className="text-[10px] font-medium text-slate-400 truncate">
@@ -289,7 +288,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               className="py-1.5 px-3 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-slate-100 text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap transition-colors cursor-pointer"
             >
               <SlidersHorizontal className="w-4 h-4 text-orange-400" />
-              <span>Customize</span>
+              <span>Garage</span>
             </button>
             <button
               type="button"
@@ -303,12 +302,16 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
       </div>
 
-      {/* Single flat borderless control hint line */}
-      <div className="w-full flex justify-center pointer-events-none pt-1">
-        <p className="px-4 py-1 rounded-md bg-[#090c12]/72 text-xs md:text-sm font-medium text-slate-100 text-center tracking-wide">
+      <section className="race-course-preview" aria-label="Selected route">
+        <h2>{course.name}</h2>
+        <p>{course.subtitle} · {distanceKm} km</p>
+      </section>
+      </div>
+      <div className="race-menu-controls">
+        <p>
           {mainMode === 'multiplayer' && multiplayerKind === 'splitscreen'
             ? 'P1: WASD Drive · Space Item · Shift Boost  ·  P2: Arrows Drive · Enter Item · / Boost  ·  Esc Pause'
-            : 'WASD or Arrows Drive · Space Item · Shift Boost · Esc Pause'}
+            : 'WASD or Arrows Drive · Space Item · Shift Nitro · Brake + steer to drift · Esc Pause'}
         </p>
       </div>
     </div>

@@ -35,15 +35,19 @@ function createRoadTextures(track: TrackDefinition, anisotropy: number): {
   bctx.fillStyle = '#808080';
   bctx.fillRect(0, 0, 256, 256);
 
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
-  ctx.fillRect(0, 0, 26, 256);
-  ctx.fillRect(230, 0, 26, 256);
+  ctx.fillStyle = track.shoulderColor;
+  ctx.fillRect(0, 0, 19, 256);
+  ctx.fillRect(237, 0, 19, 256);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.fillRect(19, 0, 7, 256);
+  ctx.fillRect(230, 0, 7, 256);
 
   ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
   ctx.fillRect(72, 0, 22, 256);
   ctx.fillRect(162, 0, 22, 256);
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillStyle = track.biome === 'urban' || track.biome === 'coast'
+    ? 'rgba(255, 243, 205, 0.65)' : 'rgba(255, 255, 255, 0.16)';
   for (let y = 12; y < 256; y += 64) {
     ctx.fillRect(125, y, 6, 32);
   }

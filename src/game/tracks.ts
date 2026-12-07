@@ -65,13 +65,53 @@ export const TRACKS: Record<TrackId, TrackDefinition> = {
     biome: 'salt',
     difficulty: 'High Speed',
   },
+  harbor: {
+    id: 'harbor',
+    name: 'Harbor After Dark',
+    subtitle: 'Floodlit docks and warehouse bends',
+    halfWidth: 11.8,
+    skyColor: '#37456b',
+    fogColor: '#25354c',
+    fogDensity: 0.0025,
+    sunColor: '#c4d8ff',
+    hemiSkyColor: '#788ce0',
+    hemiGroundColor: '#58405e',
+    roadColor: '#353943',
+    shoulderColor: '#85838f',
+    terrainColor: '#383d49',
+    biome: 'urban',
+    difficulty: 'Technical',
+  },
+  riviera: {
+    id: 'riviera',
+    name: 'Riviera Overlook',
+    subtitle: 'Fast coastal sweepers above the sea',
+    halfWidth: 10.8,
+    skyColor: '#6eb8e2',
+    fogColor: '#b9dcdf',
+    fogDensity: 0.0018,
+    sunColor: '#fff1c9',
+    hemiSkyColor: '#bceaff',
+    hemiGroundColor: '#838565',
+    roadColor: '#444850',
+    shoulderColor: '#c0b496',
+    terrainColor: '#96956e',
+    biome: 'coast',
+    difficulty: 'High Speed',
+  },
 };
 
 export const TRACK_LIST: TrackDefinition[] = [
   TRACKS.redrock,
   TRACKS.pinecrest,
   TRACKS.saltflats,
+  TRACKS.harbor,
+  TRACKS.riviera,
 ];
+
+export function isTrackId(value: unknown): value is TrackId {
+  return typeof value === 'string' && Object.hasOwn(TRACKS, value);
+}
 
 export interface TrackSample {
   s: number;
@@ -136,6 +176,25 @@ const TRACK_CURVES: Record<
       { amp: 2.0, freq: 0.011, phase: 2.2 },
     ],
     zCompression: 0.97,
+  },
+  harbor: {
+    xHarmonics: [
+      { amp: 44, freq: 0.0068, phase: 0.7 },
+      { amp: 17, freq: 0.016, phase: 1.2 },
+    ],
+    yHarmonics: [{ amp: 1.8, freq: 0.006, phase: 0.4 }],
+    zCompression: 0.95,
+  },
+  riviera: {
+    xHarmonics: [
+      { amp: 70, freq: 0.0053, phase: 1.4 },
+      { amp: 25, freq: 0.0098, phase: 0.2 },
+    ],
+    yHarmonics: [
+      { amp: 13, freq: 0.0043, phase: 0.2 },
+      { amp: 4.3, freq: 0.011, phase: 1 },
+    ],
+    zCompression: 0.93,
   },
 };
 
@@ -242,7 +301,7 @@ export function getTrackRamps(
   const ramps: TrackRamp[] = [];
   const offsetChoices = [0, -3.8, 3.8, -2.5, 2.5];
   let idx = 0;
-  const spacing = trackId === 'pinecrest' ? 260 : trackId === 'saltflats' ? 415 : 310;
+  const spacing = { redrock: 310, pinecrest: 260, saltflats: 415, harbor: 485, riviera: 565 }[trackId];
   for (let s = 210; s < lengthMeters - 180; s += spacing) {
     const offset = offsetChoices[(idx + seed) % offsetChoices.length];
     ramps.push({
@@ -250,7 +309,7 @@ export function getTrackRamps(
       offset,
       width: 5.4,
       length: 11,
-      height: trackId === 'pinecrest' ? 1.85 : 2.1,
+      height: trackId === 'harbor' || trackId === 'riviera' ? 1.6 : trackId === 'pinecrest' ? 1.85 : 2.1,
     });
     idx++;
   }
@@ -308,14 +367,14 @@ export function groundHeightAt(
   let groundY = sample.y + lateralOffset * Math.sin(sample.bank);
   let rampSlope = 0;
 
-  if (!onRoad) {
+  if (!onRoad && track.biome !== 'urban') {
     const outside = absOff - track.halfWidth;
     const hillWave =
       Math.sin(x * 0.045) * Math.cos(z * 0.035) * (trackId === 'pinecrest' ? 5.5 : 3.8) +
       Math.sin(x * 0.018 + z * 0.02) * 3.0;
     const rise = Math.min(26, outside * 0.24 + Math.max(0, hillWave) * Math.min(1, outside / 14));
-    groundY += rise;
-  } else {
+    groundY += track.biome === 'coast' && lateralOffset > 0 ? -Math.min(38, outside * 0.95) : rise;
+  } else if (onRoad) {
     for (const ramp of ramps) {
       const ds = s - ramp.s;
       if (ds >= 0 && ds <= ramp.length && Math.abs(lateralOffset - ramp.offset) <= ramp.width * 0.52) {

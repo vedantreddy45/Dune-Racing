@@ -13,6 +13,7 @@ import {
   stepRaceSimulation,
 } from './physics.ts';
 import {
+  TRACK_LIST,
   distanceKmToMeters,
   groundHeightAt,
   sampleTrackAt,
@@ -49,7 +50,7 @@ const idleInput: PlayerControlInput = {
 test('track spline maps world coordinates back to s and lateralOffset for 2km, 3km, and 5km', () => {
   for (const km of [2, 3, 5] as const) {
     const lengthMeters = distanceKmToMeters(km);
-    for (const trackId of ['redrock', 'pinecrest', 'saltflats'] as const) {
+    for (const { id: trackId } of TRACK_LIST) {
       for (const s of [0, 45, 85, 600, lengthMeters * 0.5, lengthMeters - 45, lengthMeters]) {
         const world = trackToWorld(trackId, s, 4.5, lengthMeters);
         const mapped = worldToTrackCoord(trackId, world.x, world.z, lengthMeters);
@@ -129,6 +130,60 @@ test('split-screen simulation spawns both human players safely and advances on t
 
   assert.ok(humans[0].s > startS + 8);
   assert.ok(humans[1].s > startS + 8);
+});
+
+test('brake and steer trades lateral grip for faster nitro recovery on pavement', () => {
+  const setup = () => createRaceSimulation({
+    trackId: 'harbor', distanceKm: 2, mode: 'solo', p1Config,
+    fillWithAi: false, skipCountdown: true,
+  });
+  const braking = setup();
+  const drifting = setup();
+  for (const sim of [braking, drifting]) {
+    Object.assign(sim.buggies[0], { speed: 33, vz: -33, boostMeter: 0 });
+  }
+  for (let i = 0; i < 8; i++) {
+    stepRaceSimulation(braking, 0.025, [{ ...idleInput, throttle: -1 }]);
+    stepRaceSimulation(drifting, 0.025, [{ ...idleInput, throttle: -1, steer: 0.8 }]);
+  }
+  const driver = drifting.buggies[0];
+  assert.ok(driver.speed > braking.buggies[0].speed);
+  assert.ok(driver.boostMeter > braking.buggies[0].boostMeter);
+  assert.ok(driver.yaw > 0.09);
+  const lateralSpeed = Math.abs(driver.vx * Math.cos(driver.yaw) - driver.vz * Math.sin(driver.yaw));
+  assert.ok(lateralSpeed > 2);
+});
+
+test('nose-to-tail impact transfers momentum and reports a crash once', () => {
+  const sim = createRaceSimulation({
+    trackId: 'harbor', distanceKm: 2, mode: 'splitscreen',
+    p1Config: { ...p1Config, chassis: 'rs5' }, p2Config: { ...p2Config, chassis: 'm4' },
+    fillWithAi: false, skipCountdown: true,
+  });
+  const [rear, front] = sim.buggies;
+  Object.assign(rear, { x: 0, y: 0, z: -4, yaw: 0, speed: 38, vz: -38 });
+  Object.assign(front, { x: 0, y: 0, z: -8.32, yaw: 0, speed: 0, vz: 0 });
+  stepRaceSimulation(sim, 0.025, [idleInput, idleInput]);
+  assert.equal(sim.events.filter((event) => event.type === 'collision').length, 1);
+  assert.ok(front.vz < -10);
+  assert.ok(rear.speed < 33);
+  assert.ok(front.suspensionCompression > 0);
+  stepRaceSimulation(sim, 0.025, [idleInput, idleInput]);
+  assert.equal(sim.events.filter((event) => event.type === 'collision').length, 0);
+});
+
+test('wall impact removes outward velocity and emits a crash', () => {
+  const sim = createRaceSimulation({
+    trackId: 'harbor', distanceKm: 2, mode: 'solo', p1Config,
+    fillWithAi: false, skipCountdown: true,
+  });
+  const [car] = sim.buggies;
+  Object.assign(car, { x: TRACK_LIST.find((track) => track.id === 'harbor')!.halfWidth - 0.15,
+    y: 0, z: -5, yaw: -Math.PI / 2, speed: 30, vx: 30, vz: 0 });
+  stepRaceSimulation(sim, 0.025, [idleInput]);
+  assert.ok(car.vx < 0);
+  assert.ok(car.speed < 24);
+  assert.ok(sim.events.some((event) => event.type === 'collision' && event.intensity > 0.6));
 });
 
 test('power-ups apply nitro surge, shockwave knockback, and oil hazard drop', () => {

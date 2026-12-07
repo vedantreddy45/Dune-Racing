@@ -54,7 +54,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
           </button>
-          <h2 className="font-display font-bold text-lg text-white">Buggy Garage</h2>
+          <h2 className="font-display font-bold text-lg text-white">Vehicle Garage</h2>
         </div>
 
         {/* Player 1 / Player 2 Switcher (Split-Screen only) */}

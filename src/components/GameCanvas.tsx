@@ -303,14 +303,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const emitSimEvents = (events: RaceSimulation['events']) => {
       for (const ev of events) {
-        sound.handleEvent(ev);
+        const listener = sim.buggies.find((car) => car.humanIndex === (sim.mode === 'online' ? localOnlineHumanIndex : 0));
+        const distance = listener && ev.x !== undefined && ev.z !== undefined
+          ? Math.hypot(ev.x - listener.x, ev.z - listener.z) : 0;
+        sound.handleEvent(ev, 1 / (1 + (distance / 19) ** 2));
         if (ev.x !== undefined && ev.y !== undefined && ev.z !== undefined) {
           if (ev.type === 'pickup') {
             particles.burst(ev.x, ev.y, ev.z, 12, '#38bdf8', 7, 0.55);
           } else if (ev.type === 'shockwave') {
             particles.burst(ev.x, ev.y + 0.5, ev.z, 22, '#facc15', 14, 0.75);
-          } else if (ev.type === 'collision' || ev.type === 'oilHit') {
-            particles.burst(ev.x, ev.y + 0.5, ev.z, 16, '#f97316', 10, 0.55);
+          } else if (ev.type === 'collision') {
+            particles.burst(ev.x, ev.y + 0.38, ev.z, Math.ceil(9 + 19 * ev.intensity), '#ffcc76', 6 + ev.intensity * 10, 0.34);
+            particles.burst(ev.x, ev.y + 0.22, ev.z, 6, '#89909e', 4, 0.8);
+          } else if (ev.type === 'oilHit') {
+            particles.burst(ev.x, ev.y + 0.5, ev.z, 12, '#aa8db5', 8, 0.55);
           } else if (ev.type === 'land') {
             particles.burst(ev.x, ev.y + 0.2, ev.z, 10, '#d6a47c', 7, 0.7);
           } else if (ev.type === 'boostPad' || ev.type === 'nitro') {
@@ -718,7 +724,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const fx = -Math.sin(buggy.yaw);
       const fz = -Math.cos(buggy.yaw);
 
-      const speedNorm = Math.min(1.2, Math.abs(buggy.speed) / 38);
+      const speedNorm = Math.min(1.2, Math.abs(buggy.speed) / buggy.stats.topSpeed);
       const dist = 8.4 + speedNorm * 1.4;
       const height = 3.6 + speedNorm * 0.4;
 
@@ -730,7 +736,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       state.pos.lerp(_camPos, dampPos);
       state.look.lerp(_camLook, dampLook);
 
-      const targetFov = buggy.nitroTimer > 0 ? 74 : buggy.isBoosting ? 69 : 60 + speedNorm * 5;
+      const targetFov = buggy.nitroTimer > 0 ? 77 : buggy.isBoosting ? 73 : 59 + speedNorm * 8;
       state.fov += (targetFov - state.fov) * (1 - Math.exp(-6 * dt));
       if (Math.abs(cam.fov - state.fov) > 0.05) {
         cam.fov = state.fov;
@@ -795,7 +801,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               b.x += b.vx * predictionStep;
               if (!b.grounded) b.y += b.vy * predictionStep;
               b.z += b.vz * predictionStep;
-              b.wheelSpin += b.speed * predictionStep * 2.1;
+              b.wheelSpin += b.speed * predictionStep / 0.39;
             }
           }
         }
@@ -818,7 +824,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               const bx = -Math.sin(b.yaw);
               const bz = -Math.cos(b.yaw);
               const dustColor =
-                sim.trackId === 'pinecrest'
+                sim.trackId === 'harbor' || sim.trackId === 'riviera' ? '#a4aeba' : sim.trackId === 'pinecrest'
                   ? '#78624d'
                   : sim.trackId === 'saltflats'
                     ? '#dfd8c7'
@@ -842,7 +848,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           sim.buggies.find((b) => b.humanIndex === localOnlineHumanIndex) ?? sim.buggies[0];
         if (curPhase === 'playing' && localBuggy && !sim.allFinished) {
           const ratio = Math.abs(localBuggy.speed) / Math.max(1, localBuggy.stats.topSpeed);
-          sound.setEngineActive(sim.countdownTimer <= 0, ratio, localBuggy.isBoosting);
+          const slip = localBuggy.grounded ? Math.abs(localBuggy.vx * Math.cos(localBuggy.yaw) - localBuggy.vz * Math.sin(localBuggy.yaw)) : 0;
+          sound.setEngineActive(sim.countdownTimer <= 0, ratio, localBuggy.isBoosting, slip);
         } else {
           sound.setEngineActive(false, 0, false);
         }
@@ -870,7 +877,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const bx = -Math.sin(b.yaw);
             const bz = -Math.cos(b.yaw);
             const dustColor =
-              sim.trackId === 'pinecrest'
+              sim.trackId === 'harbor' || sim.trackId === 'riviera' ? '#a4aeba' : sim.trackId === 'pinecrest'
                 ? '#78624d'
                 : sim.trackId === 'saltflats'
                   ? '#dfd8c7'
@@ -893,7 +900,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const p2 = curMode === 'splitscreen' && sim.buggies[1] ? sim.buggies[1] : p1;
         const avgRatio =
           (Math.abs(p1.speed) / p1.stats.topSpeed + Math.abs(p2.speed) / p2.stats.topSpeed) * 0.5;
-        sound.setEngineActive(sim.countdownTimer <= 0, avgRatio, p1.isBoosting || p2.isBoosting);
+        const slip = p1.grounded ? Math.abs(p1.vx * Math.cos(p1.yaw) - p1.vz * Math.sin(p1.yaw)) : 0;
+        sound.setEngineActive(sim.countdownTimer <= 0, avgRatio, p1.isBoosting || p2.isBoosting, slip);
 
         if (sim.allFinished) {
           sound.setEngineActive(false, 0, false);
@@ -909,6 +917,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const b = sim.buggies[i];
         const bv = buggyVisuals[i];
         if (bv) {
+          bv.root.visible = curPhase !== 'title' || !gOpen || i === 0;
+          if (!bv.root.visible) continue;
           const { groundY } = groundHeightAt(sim.trackId, b.x, b.z, sim.ramps, sim.lengthMeters);
           syncBuggyVisual(bv, b, groundY, elapsedTotal);
         }
@@ -938,11 +948,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (gOpen) {
           const b0 = sim.buggies[0];
-          const midZ = b0 ? b0.z : -4;
-          const midY = b0 ? b0.y : 0;
-          const angle = Math.sin(elapsedTotal * 0.35) * 0.18;
-          cam1.position.set(3.2 + Math.sin(angle) * 3.8, midY + 3.4, midZ - 9.8);
-          cam1.lookAt(2.8, midY + 0.8, midZ);
+          const x = b0?.x ?? 0;
+          const y = b0?.y ?? 0;
+          const z = b0?.z ?? -4;
+          const angle = 0.51 + Math.sin(elapsedTotal * 0.55) * 0.14;
+          cam1.position.set(x + Math.sin(angle) * 6.4, y + 2.35, z - Math.cos(angle) * 6.4);
+          cam1.lookAt(x + (viewportW > 700 ? 1.4 : 0), y + 0.74, z);
         } else {
           const b0 = sim.buggies[0];
           const gx = b0 ? b0.x : 0;

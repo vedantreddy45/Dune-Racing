@@ -404,46 +404,60 @@ export function buildTrackSceneContent(
   rockInst.instanceMatrix.needsUpdate = true;
   if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
   rockInst.computeBoundingSphere();
-  group.add(rockInst);
+  if (track.biome !== 'urban') group.add(rockInst);
 
-  const foliageGeo =
-    track.biome === 'alpine'
-      ? new THREE.ConeGeometry(1.7, 6.4, 7)
-      : track.biome === 'desert'
-        ? new THREE.CylinderGeometry(0.32, 0.38, 4.2, 7)
-        : new THREE.CylinderGeometry(0.28, 0.42, 5.2, 7);
-  const foliageMat = new THREE.MeshStandardMaterial({
-    color:
-      track.biome === 'alpine' ? '#2d5a36' : track.biome === 'desert' ? '#4d7c38' : '#3f7d4d',
-    roughness: 0.85,
-  });
-  geometries.push(foliageGeo);
-  materials.push(foliageMat);
-
-  const foliageCount = Math.round(54 * sim.distanceKm);
-  const foliageInst = new THREE.InstancedMesh(foliageGeo, foliageMat, foliageCount);
-  for (let i = 0; i < foliageCount; i++) {
-    const s = 30 + (i / foliageCount) * (propSpan - 10);
-    const side = i % 2 === 0 ? 1 : -1;
-    const off = side * (track.halfWidth + 5.5 + ((i * 29) % 34));
-    const w = trackToWorld(sim.trackId, s, off, sim.lengthMeters);
-    const { groundY } = groundHeightAt(sim.trackId, w.x, w.z, sim.ramps, sim.lengthMeters);
-    const sc = 0.85 + ((i * 11) % 7) * 0.1;
-    const halfH = track.biome === 'alpine' ? 3.1 : 2.1;
-    dummy.position.set(w.x, groundY + halfH * sc, w.z);
-    dummy.rotation.set(0, (i * 0.9) % 6, 0);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    foliageInst.setMatrixAt(i, dummy.matrix);
-
-    const tint = 0.82 + ((i * 17) % 10) * 0.035;
-    color.setRGB(tint, tint, tint);
-    foliageInst.setColorAt(i, color);
+  if (track.biome !== 'urban') {
+    const alpine = track.biome === 'alpine';
+    const coast = track.biome === 'coast';
+    const desert = track.biome === 'desert';
+    const trunkGeo = new THREE.CylinderGeometry(0.13, 0.25, 1, 7);
+    const leavesGeo = alpine
+      ? new THREE.ConeGeometry(1, 1, 9)
+      : new THREE.IcosahedronGeometry(1, coast ? 1 : 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#634a3c', roughness: 0.96 });
+    const leavesMat = new THREE.MeshStandardMaterial({ roughness: 0.94, flatShading: true });
+    const count = sim.distanceKm * (alpine ? 165 : coast ? 95 : desert ? 61 : 31);
+    const layers = alpine ? 3 : coast ? 2 : 1;
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
+    const canopies = new THREE.InstancedMesh(leavesGeo, leavesMat, count * layers);
+    const palette = alpine ? ['#215333', '#316743', '#3b7046']
+      : coast ? ['#4a642e', '#576c36', '#73814a']
+      : desert ? ['#687b48', '#747c49', '#557041'] : ['#797950', '#617659', '#89845c'];
+    const treeColor = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const s = 40 + ((i * 43) % count) / count * (sim.lengthMeters - 70);
+      const side = coast ? -1 : i % 2 === 0 ? -1 : 1;
+      const offset = side * (track.halfWidth + 6 + (i * 31 % 43));
+      const { x, z } = trackToWorld(sim.trackId, s, offset, sim.lengthMeters);
+      const { groundY } = groundHeightAt(sim.trackId, x, z, sim.ramps, sim.lengthMeters);
+      const size = 0.65 + (i * 13 % 21) / 25;
+      const trunkHeight = size * (alpine ? 4.1 : coast ? 2.6 : 0.48);
+      const width = size * (alpine ? 2.1 : coast ? 2.25 : 0.88);
+      dummy.rotation.set(0, i * 2.39996, 0);
+      dummy.position.set(x, groundY + trunkHeight / 2, z);
+      dummy.scale.set(size, trunkHeight, size);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(i, dummy.matrix);
+      for (let layer = 0; layer < layers; layer++) {
+        const canopyHeight = size * (alpine ? 3.3 : coast ? 1.8 : 0.48);
+        const taper = 1 - layer * (alpine ? 0.22 : 0.18);
+        const lateral = coast ? layer * size * 0.75 : 0;
+        dummy.position.set(x + lateral, groundY + size * (alpine ? 2.7 + layer * 1.3 : coast ? 2.7 + layer * 0.9 : 0.53), z);
+        dummy.scale.set(width * taper, canopyHeight * taper, width * taper);
+        dummy.updateMatrix();
+        const id = i * layers + layer;
+        canopies.setMatrixAt(id, dummy.matrix);
+        canopies.setColorAt(id, treeColor.set(palette[(i + layer) % palette.length]));
+      }
+    }
+    trunks.computeBoundingSphere();
+    canopies.computeBoundingSphere();
+    trunks.receiveShadow = true;
+    canopies.receiveShadow = true;
+    group.add(trunks, canopies);
+    geometries.push(trunkGeo, leavesGeo);
+    materials.push(trunkMat, leavesMat);
   }
-  foliageInst.instanceMatrix.needsUpdate = true;
-  if (foliageInst.instanceColor) foliageInst.instanceColor.needsUpdate = true;
-  foliageInst.computeBoundingSphere();
-  group.add(foliageInst);
 
   const pylonGeo = new THREE.CylinderGeometry(0.18, 0.22, 1.9, 6);
   const pylonMat = new THREE.MeshStandardMaterial({
@@ -473,6 +487,64 @@ export function buildTrackSceneContent(
   pylonInst.instanceMatrix.needsUpdate = true;
   pylonInst.computeBoundingSphere();
   group.add(pylonInst);
+
+  if (track.biome === 'urban' || track.biome === 'coast') {
+    const urban = track.biome === 'urban';
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const boxes: { s: number; offset: number; lift: number; width: number; height: number; depth: number; color: string }[] = [];
+    for (let s = 35; s < sim.lengthMeters; s += 15) {
+      for (const side of [-1, 1]) {
+        if (!urban && side < 0) continue;
+        boxes.push({ s, offset: side * (track.halfWidth + 1.25), lift: urban ? 0.45 : 1.55,
+          width: 0.48, height: 0.78, depth: 14, color: urban ? '#73768a' : '#c0b7a7' });
+      }
+    }
+    for (let s = 55, i = 0; s < sim.lengthMeters; s += 58, i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const offset = side * (track.halfWidth + 2.6);
+      boxes.push({ s, offset, lift: 3.2, width: 0.19, height: 6.5, depth: 0.19, color: '#4e5663' });
+      boxes.push({ s, offset: offset - side * 0.85, lift: 6.3, width: 1.9, height: 0.18, depth: 0.5, color: '#ffdc97' });
+      if (urban) {
+        const height = 7 + (i * 11 % 17);
+        const buildingOffset = side * (track.halfWidth + 18);
+        boxes.push({ s, offset: buildingOffset, lift: height / 2 - 0.2,
+          width: 23, height, depth: 34, color: ['#344355', '#61546a', '#475169'][i % 3] });
+        for (let window = -12; window <= 12; window += 4) {
+          boxes.push({ s: s + window, offset: buildingOffset - side * 11.52, lift: height - 2,
+            width: 0.12, height: 0.85, depth: 2, color: window % 8 === 0 ? '#f4cb79' : '#8ac9dd' });
+        }
+        boxes.push({ s: s + 22, offset: buildingOffset + side * 1.8, lift: 1.25,
+          width: 3.2, height: 2.5, depth: 10, color: ['#b04c43', '#346e8a', '#b18953'][i % 3] });
+      }
+    }
+    const boxMat = new THREE.MeshStandardMaterial({ roughness: 0.79, metalness: urban ? 0.19 : 0.06 });
+    const props = new THREE.InstancedMesh(boxGeo, boxMat, boxes.length);
+    boxes.forEach(({ s, offset, lift, width, height, depth, color }, index) => {
+      const point = trackToWorld(sim.trackId, s, offset, sim.lengthMeters);
+      const { groundY } = groundHeightAt(sim.trackId, point.x, point.z, sim.ramps, sim.lengthMeters);
+      dummy.position.set(point.x, groundY + lift, point.z);
+      dummy.rotation.set(0, point.sample.yaw, 0);
+      dummy.scale.set(width, height, depth);
+      dummy.updateMatrix();
+      props.setMatrixAt(index, dummy.matrix);
+      props.setColorAt(index, new THREE.Color(color));
+    });
+    props.computeBoundingSphere();
+    props.receiveShadow = true;
+    group.add(props);
+    geometries.push(boxGeo);
+    materials.push(boxMat);
+    if (!urban) {
+      const waterGeo = new THREE.PlaneGeometry(700, sim.lengthMeters + 600);
+      const waterMat = new THREE.MeshStandardMaterial({ color: '#187a9c', roughness: 0.37, metalness: 0.26 });
+      const water = new THREE.Mesh(waterGeo, waterMat);
+      water.rotation.x = -Math.PI / 2;
+      water.position.set(230, -18, -sim.lengthMeters / 2);
+      group.add(water);
+      geometries.push(waterGeo);
+      materials.push(waterMat);
+    }
+  }
 
   // 6. Power-Up Crystal Pods
   const coreGeo = new THREE.OctahedronGeometry(0.75, 0);

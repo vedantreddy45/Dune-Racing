@@ -3,7 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import { isTrackId } from './src/game/tracks.ts';
 import { createRaceSimulation, stepRaceSimulation } from './src/game/physics.ts';
+import { CHASSIS_OPTIONS } from './src/game/types.ts';
 import type {
   BuggyConfig,
   PlayMode,
@@ -54,7 +56,7 @@ function readConfig(value: unknown): BuggyConfig | null {
   const config = value as Partial<BuggyConfig>;
   const isColor = (color: unknown) => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
   if (typeof config.name !== 'string' || !isColor(config.colorHex) || !isColor(config.accentHex) ||
-    !['striker', 'bruiser', 'dart'].includes(config.chassis ?? '') ||
+    !CHASSIS_OPTIONS.some((chassis) => chassis.id === config.chassis) ||
     !['knobby', 'paddle', 'mudder'].includes(config.tires ?? '') ||
     !['lightbar', 'wing', 'spare'].includes(config.rig ?? '')) return null;
   const { name, colorHex, accentHex, chassis, tires, rig } = config as BuggyConfig;
@@ -341,9 +343,7 @@ async function bootstrap() {
         const roomKey = generateRoomKey();
         const maxOpp = Math.max(2, Math.min(5, Math.round(Number(msg.maxOpponents)) || 3));
         const dist = ([2, 3, 5].includes(Number(msg.distanceKm)) ? Number(msg.distanceKm) : 3) as TrackDistanceKm;
-        const trackId = (['redrock', 'pinecrest', 'saltflats'].includes(String(msg.trackId))
-          ? String(msg.trackId)
-          : 'redrock') as TrackId;
+        const trackId = isTrackId(msg.trackId) ? msg.trackId : 'redrock';
 
         const room: RoomInternal = {
           roomKey,
@@ -430,8 +430,8 @@ async function bootstrap() {
         if (!client.roomKey) return;
         const room = rooms.get(client.roomKey);
         if (!room || room.hostId !== clientId || room.status === 'racing') return;
-        if (['redrock', 'pinecrest', 'saltflats'].includes(String(msg.trackId))) {
-          room.trackId = msg.trackId as TrackId;
+        if (isTrackId(msg.trackId)) {
+          room.trackId = msg.trackId;
         }
         if ([2, 3, 5].includes(Number(msg.distanceKm))) {
           room.distanceKm = Number(msg.distanceKm) as TrackDistanceKm;

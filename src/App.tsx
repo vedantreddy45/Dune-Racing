@@ -85,7 +85,7 @@ export default function App() {
   const [multiplayerKind, setMultiplayerKind] = useState<MultiplayerKind>(
     initialParams.current.multiplayerKind,
   );
-  const [trackId, setTrackId] = useState<TrackId>('redrock');
+  const [trackId, setTrackId] = useState<TrackId>('harbor');
   const [distanceKm, setDistanceKm] = useState<TrackDistanceKm>(initialParams.current.distanceKm);
   const [maxOpponents, setMaxOpponents] = useState<number>(3);
   const [p1Config, setP1Config] = useState<BuggyConfig>(DEFAULT_P1);

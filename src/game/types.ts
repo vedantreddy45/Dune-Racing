@@ -8,9 +8,9 @@ export type PlayMode = 'solo' | 'splitscreen' | 'online';
 
 export type TrackDistanceKm = 2 | 3 | 5;
 
-export type TrackId = 'redrock' | 'pinecrest' | 'saltflats';
+export type TrackId = 'redrock' | 'pinecrest' | 'saltflats' | 'harbor' | 'riviera';
 
-export type ChassisId = 'striker' | 'bruiser' | 'dart';
+export type ChassisId = 'striker' | 'bruiser' | 'dart' | 'rs5' | 'm4' | 'vortex';
 
 export type TireId = 'knobby' | 'paddle' | 'mudder';
 
@@ -49,7 +49,7 @@ export interface TrackDefinition {
   roadColor: string;
   shoulderColor: string;
   terrainColor: string;
-  biome: 'desert' | 'alpine' | 'salt';
+  biome: 'desert' | 'alpine' | 'salt' | 'urban' | 'coast';
   difficulty: 'Accessible' | 'Technical' | 'High Speed';
 }
 
@@ -284,7 +284,7 @@ export const CHASSIS_OPTIONS: {
   {
     id: 'striker',
     name: 'Dune Striker',
-    role: 'Balanced tubular buggy',
+    role: 'Balanced rally hatchback',
     topSpeedMod: 1.0,
     accelMod: 1.0,
     handlingMod: 1.05,
@@ -294,7 +294,7 @@ export const CHASSIS_OPTIONS: {
   {
     id: 'bruiser',
     name: 'Baja Bruiser',
-    role: 'Heavy off-road grip & ram',
+    role: 'Heavy rally raid truck',
     topSpeedMod: 1.0,
     accelMod: 1.0,
     handlingMod: 0.96,
@@ -304,12 +304,42 @@ export const CHASSIS_OPTIONS: {
   {
     id: 'dart',
     name: 'Apex Dart',
-    role: 'Agile desert sand rail',
+    role: 'Low-slung sports coupe',
     topSpeedMod: 1.0,
     accelMod: 1.0,
     handlingMod: 1.08,
     offroadMod: 0.96,
     mass: 0.85,
+  },
+  {
+    id: 'rs5',
+    name: 'Audi RS 5',
+    role: 'Wide-body sport coupé',
+    topSpeedMod: 1.0,
+    accelMod: 1.0,
+    handlingMod: 1.03,
+    offroadMod: 0.95,
+    mass: 1.16,
+  },
+  {
+    id: 'm4',
+    name: 'BMW M4',
+    role: 'Front-engine performance coupé',
+    topSpeedMod: 1.0,
+    accelMod: 1.0,
+    handlingMod: 1.09,
+    offroadMod: 0.94,
+    mass: 1.10,
+  },
+  {
+    id: 'vortex',
+    name: 'Vortex R',
+    role: 'Low-slung track hypercar',
+    topSpeedMod: 1.0,
+    accelMod: 1.0,
+    handlingMod: 1.12,
+    offroadMod: 0.88,
+    mass: 1.04,
   },
 ];
 

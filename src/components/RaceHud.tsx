@@ -124,20 +124,20 @@ const PlayerViewportHud: React.FC<{
           )}
         </div>
 
-        <div className="hud-panel rounded-lg px-3.5 py-2 flex flex-col items-end gap-1 min-w-[138px]">
+        <div className="hud-panel race-speedometer flex flex-col items-end gap-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-display font-bold text-3xl leading-none text-white font-mono-num">
+            <span className="font-display font-bold leading-none text-white font-mono-num race-speed-value">
               {player.speedKmh}
             </span>
             <span className="text-[11px] font-semibold text-slate-400">KM/H</span>
           </div>
           <div className="w-full flex items-center gap-2">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">
-              Boost [{boostKey}]
+              Nitro [{boostKey}]
             </span>
-            <div className="flex-1 h-1.5 rounded-full bg-white/12 overflow-hidden">
+            <div className="flex-1 h-1.5 bg-white/12 overflow-hidden race-nitro-track">
               <div
-                className="h-full bg-amber-400 rounded-full"
+                className="h-full race-nitro-fill"
                 style={{ width: `${player.boostMeter}%` }}
               />
             </div>

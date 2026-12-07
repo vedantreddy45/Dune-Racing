@@ -29,8 +29,8 @@ export function computeBuggyStats(config: BuggyConfig): BuggyStats {
   const tires = TIRE_OPTIONS.find((t) => t.id === config.tires) ?? TIRE_OPTIONS[0];
 
   return {
-    topSpeed: 40.0,
-    acceleration: 26.5,
+    topSpeed: 50,
+    acceleration: 27,
     handling: 2.38 * chassis.handlingMod * tires.handlingMod,
     offroadGrip: 0.94 * chassis.offroadMod * tires.offroadMod,
     mass: chassis.mass,
@@ -255,7 +255,7 @@ function computeAiInput(sim: RaceSimulation, ai: BuggyState, dt: number): Player
     ai.aiTargetOffset = Math.max(-halfW, Math.min(halfW, bestOffset));
   }
 
-  const lookAheadS = Math.min(sim.lengthMeters + 40, ai.s + 24);
+  const lookAheadS = Math.min(sim.lengthMeters + 40, ai.s + 17 + Math.abs(ai.speed) * 0.36);
   const targetWorld = trackToWorld(sim.trackId, lookAheadS, ai.aiTargetOffset, sim.lengthMeters);
   const dx = targetWorld.x - ai.x;
   const dz = targetWorld.z - ai.z;
@@ -274,6 +274,8 @@ function computeAiInput(sim: RaceSimulation, ai: BuggyState, dt: number): Player
   } else if (gap < -20) {
     throttle = 1.0;
   }
+
+  if (Math.abs(angleErr) > 0.22) throttle *= Math.max(0.64, 1 - Math.abs(angleErr) * 0.7);
 
   let useItemJustPressed = false;
   if (ai.heldPowerUp) {
@@ -517,7 +519,7 @@ export function stepRaceSimulation(
       buggy.z += buggy.vz * dt;
       const g = groundHeightAt(sim.trackId, buggy.x, buggy.z, sim.ramps, sim.lengthMeters);
       buggy.y = g.groundY;
-      buggy.wheelSpin += (buggy.speed * dt) / 0.48;
+      buggy.wheelSpin += (buggy.speed * dt) / 0.39;
       continue;
     }
 
@@ -537,12 +539,13 @@ export function stepRaceSimulation(
       activatePowerUp(sim, buggy);
     }
 
-    const wantsBoost = input.boost && buggy.boostMeter > 2 && input.throttle >= 0;
+    const drifting = buggy.grounded && buggy.speed > 17 && input.throttle < -0.05 && Math.abs(input.steer) > 0.38;
+    const wantsBoost = input.boost && buggy.boostMeter > (buggy.isBoosting && buggy.nitroTimer <= 0 ? 2 : 12) && input.throttle >= 0;
     buggy.isBoosting = wantsBoost || buggy.nitroTimer > 0;
     if (wantsBoost && buggy.nitroTimer <= 0) {
       buggy.boostMeter = Math.max(0, buggy.boostMeter - dt * 34);
     } else {
-      const regenRate = Math.abs(input.steer) > 0.5 && buggy.speed > 18 ? 16 : 9;
+      const regenRate = drifting ? 24 : 8;
       buggy.boostMeter = Math.min(100, buggy.boostMeter + dt * regenRate);
     }
 
@@ -561,12 +564,12 @@ export function stepRaceSimulation(
         (0.35 + 0.65 * speedRatio) *
         (1 - 0.28 * Math.min(1, Math.abs(buggy.speed) / buggy.stats.topSpeed)) *
         reverseSign *
-        (buggy.grounded ? 1.0 : 0.38);
+        (buggy.grounded ? (drifting ? 1.17 : 1) : 0.30);
       buggy.yaw = wrapAngle(buggy.yaw + turnRate * dt);
     }
 
     const coordBefore = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
-    if (buggy.isHuman && Math.abs(input.steer) < 0.08 && buggy.speed > 12) {
+    if (buggy.isHuman && buggy.grounded && Math.abs(input.steer) < 0.08 && buggy.speed > 12) {
       const yawDiff = wrapAngle(coordBefore.sample.yaw - buggy.yaw);
       if (Math.abs(yawDiff) < 0.55) {
         buggy.yaw = wrapAngle(buggy.yaw + yawDiff * dt * 1.5);
@@ -574,7 +577,7 @@ export function stepRaceSimulation(
     }
 
     const groundInfo = groundHeightAt(sim.trackId, buggy.x, buggy.z, sim.ramps, sim.lengthMeters);
-    const offRoadPenalty = groundInfo.onRoad ? 1.0 : Math.min(1.0, Math.max(0.86, 0.86 * buggy.stats.offroadGrip));
+    const offRoadPenalty = groundInfo.onRoad ? 1 : Math.min(0.91, 0.68 + 0.15 * buggy.stats.offroadGrip);
 
     const boostMult =
       buggy.nitroTimer > 0 ? 1.32 : wantsBoost ? 1.18 : buggy.shieldTimer > 0 ? 1.1 : 1.0;
@@ -584,16 +587,16 @@ export function stepRaceSimulation(
 
     if (input.throttle > 0.05) {
       if (buggy.speed < effectiveTopSpeed) {
-        buggy.speed = Math.min(effectiveTopSpeed, buggy.speed + effectiveAccel * input.throttle * dt);
+        buggy.speed = Math.min(effectiveTopSpeed, buggy.speed + effectiveAccel * input.throttle * (1 - 0.50 * Math.max(0, buggy.speed) / effectiveTopSpeed) * dt);
       } else {
         buggy.speed = Math.max(effectiveTopSpeed, buggy.speed - dt * 14);
       }
     } else if (input.throttle < -0.05) {
       const minRev = -14;
-      const brakePower = buggy.speed > 0 ? 38 : 18;
+      const brakePower = drifting ? 12 : buggy.speed > 0 ? 38 : 18;
       buggy.speed = Math.max(minRev, buggy.speed + input.throttle * brakePower * dt);
     } else {
-      const drag = buggy.grounded ? 8.5 : 1.8;
+      const drag = buggy.grounded ? 3.2 + Math.abs(buggy.speed) * 0.05 : 0.45;
       if (buggy.speed > 0) {
         buggy.speed = Math.max(0, buggy.speed - drag * dt);
       } else {
@@ -603,31 +606,47 @@ export function stepRaceSimulation(
 
     const fx = -Math.sin(buggy.yaw);
     const fz = -Math.cos(buggy.yaw);
-    const gripFactor = buggy.grounded ? (groundInfo.onRoad ? 7.5 : 5.2) : 0.8;
-    const targetVx = fx * buggy.speed;
-    const targetVz = fz * buggy.speed;
-    const blend = 1 - Math.exp(-dt * gripFactor);
-    buggy.vx += (targetVx - buggy.vx) * blend;
-    buggy.vz += (targetVz - buggy.vz) * blend;
+    const forwardSpeed = buggy.vx * fx + buggy.vz * fz;
+    const sideSpeed = -buggy.vx * fz + buggy.vz * fx;
+    const paved = track.biome === 'coast' || track.biome === 'urban';
+    const cornerGrip = groundInfo.onRoad ? (paved ? 11.5 : 9) : 5.2 * buggy.stats.offroadGrip;
+    const longitudinalGrip = buggy.grounded ? 10 : 0.75;
+    const lateralGrip = buggy.grounded ? cornerGrip * (drifting ? 0.27 : 1) : 0.45;
+    const nextForward = buggy.speed + (forwardSpeed - buggy.speed) * Math.exp(-longitudinalGrip * dt);
+    const nextSide = sideSpeed * Math.exp(-lateralGrip * dt);
+    buggy.vx = fx * nextForward - fz * nextSide;
+    buggy.vz = fz * nextForward + fx * nextSide;
 
     buggy.x += buggy.vx * dt;
     buggy.z += buggy.vz * dt;
 
     const coordAfter = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
-    const maxOffset = track.halfWidth + 2.2;
+    const maxOffset = track.halfWidth + (paved ? 0.15 : 2.2);
     if (Math.abs(coordAfter.lateralOffset) > maxOffset) {
       const sign = Math.sign(coordAfter.lateralOffset);
       const clampedOffset = sign * maxOffset;
       const clampedWorld = trackToWorld(sim.trackId, coordAfter.s, clampedOffset, sim.lengthMeters);
       buggy.x = clampedWorld.x;
       buggy.z = clampedWorld.z;
+      const nx = sign * coordAfter.sample.nx;
+      const nz = sign * coordAfter.sample.nz;
+      const normalSpeed = Math.max(0, buggy.vx * nx + buggy.vz * nz);
+      buggy.vx -= normalSpeed * 1.17 * nx;
+      buggy.vz -= normalSpeed * 1.17 * nz;
       const inwardCorrection = wrapAngle(coordAfter.sample.yaw - buggy.yaw);
-      buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * 0.35);
-      buggy.speed *= 0.86;
-      buggy.vx = -Math.sin(buggy.yaw) * buggy.speed;
-      buggy.vz = -Math.cos(buggy.yaw) * buggy.speed;
-      if (buggy.isHuman && buggy.speed > 14 && buggy.humanIndex >= 0 && buggy.humanIndex < sim.cameraTrauma.length) {
-        sim.cameraTrauma[buggy.humanIndex] = Math.min(1, sim.cameraTrauma[buggy.humanIndex] + 0.22);
+      buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * Math.min(0.38, normalSpeed * 0.023));
+      buggy.speed *= 1 - Math.min(0.45, normalSpeed * 0.014);
+      if (normalSpeed > 3.2 && buggy.hitFlashTimer <= 0) {
+        const intensity = Math.min(1, normalSpeed / 18);
+        buggy.hitFlashTimer = 0.23;
+        buggy.suspensionCompression = Math.max(buggy.suspensionCompression, intensity * 0.45);
+        if (buggy.isHuman) {
+          sim.cameraTrauma[buggy.humanIndex] = Math.min(1, (sim.cameraTrauma[buggy.humanIndex] ?? 0) + intensity * 0.55);
+        }
+        sim.events.push({
+          type: 'collision', buggyId: buggy.id, humanIndex: buggy.humanIndex, intensity,
+          x: buggy.x + nx * 0.9, y: buggy.y, z: buggy.z + nz * 0.9,
+        });
       }
     }
 
@@ -684,13 +703,14 @@ export function stepRaceSimulation(
     }
 
     const targetPitch = buggy.grounded
-      ? nextGround.rampSlope * 0.75 + (input.throttle > 0 ? -0.03 : 0)
+      ? Math.asin(coordAfter.sample.ty) + nextGround.rampSlope * 0.68 - input.throttle * 0.052
       : Math.max(-0.35, Math.min(0.35, buggy.vy * 0.035));
-    const targetRoll = -input.steer * speedRatio * 0.14 + coordAfter.sample.bank * 0.6;
+    const slip = buggy.vx * Math.cos(buggy.yaw) - buggy.vz * Math.sin(buggy.yaw);
+    const targetRoll = -input.steer * speedRatio * 0.10 + coordAfter.sample.bank + Math.max(-0.07, Math.min(0.07, slip * 0.012));
     buggy.pitch += (targetPitch - buggy.pitch) * Math.min(1, dt * 10);
     buggy.roll += (targetRoll - buggy.roll) * Math.min(1, dt * 10);
 
-    buggy.wheelSpin += (buggy.speed * dt) / 0.48;
+    buggy.wheelSpin += (buggy.speed * dt) / 0.39;
 
     const finalCoord = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
     buggy.s = Math.max(0, finalCoord.s);
@@ -813,7 +833,7 @@ export function stepRaceSimulation(
   }
 
   // Buggy-to-buggy collisions
-  const minDist = 2.65;
+  // Project the car's footprint onto the collision normal: nose-to-tail needs more room than door-to-door.
   for (let i = 0; i < sim.buggies.length; i++) {
     for (let j = i + 1; j < sim.buggies.length; j++) {
       const a = sim.buggies[i];
@@ -822,10 +842,15 @@ export function stepRaceSimulation(
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.001 && dist < minDist) {
-        const nx = dx / dist;
-        const nz = dz / dist;
-        const overlap = minDist - dist;
+      if (dist < 4.3) {
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const nz = dist > 0.001 ? dz / dist : 0;
+        const reach = (car: BuggyState) => {
+          const alignment = Math.sin(car.yaw) * nx + Math.cos(car.yaw) * nz;
+          return Math.sqrt(1.1 ** 2 + (2.02 ** 2 - 1.1 ** 2) * alignment ** 2);
+        };
+        const overlap = reach(a) + reach(b) - dist;
+        if (overlap <= 0) continue;
         const totalMass = a.stats.mass + b.stats.mass;
         const aShare = b.stats.mass / totalMass;
         const bShare = a.stats.mass / totalMass;
@@ -839,16 +864,24 @@ export function stepRaceSimulation(
         const relVz = b.vz - a.vz;
         const relNormal = relVx * nx + relVz * nz;
         if (relNormal < 0) {
-          const impulse = -relNormal * 0.85;
+          const impulse = -relNormal * 1.14;
           a.vx -= nx * impulse * aShare;
           a.vz -= nz * impulse * aShare;
           b.vx += nx * impulse * bShare;
           b.vz += nz * impulse * bShare;
 
-          if (Math.abs(relNormal) > 7) {
-            a.hitFlashTimer = 0.12;
-            b.hitFlashTimer = 0.12;
-            sim.hitstopTimer = Math.max(sim.hitstopTimer, 0.032);
+          if (relNormal < -5 && a.hitFlashTimer === 0 && b.hitFlashTimer === 0) {
+            const severity = Math.min(1, -relNormal / 25);
+            for (const car of [a, b]) {
+              const projectedSpeed = -car.vx * Math.sin(car.yaw) - car.vz * Math.cos(car.yaw);
+              car.speed += (projectedSpeed - car.speed) * (0.35 + severity * 0.4);
+              car.hitFlashTimer = 0.24;
+              car.suspensionCompression = Math.max(car.suspensionCompression, severity * 0.6);
+              if (car.shieldTimer <= 0 && severity > 0.72) {
+                car.yaw = wrapAngle(car.yaw + Math.max(-0.24, Math.min(0.24,
+                  (car.vx * Math.cos(car.yaw) - car.vz * Math.sin(car.yaw)) * 0.015)));
+              }
+            }
             if (a.isHuman && a.humanIndex >= 0 && a.humanIndex < sim.cameraTrauma.length) {
               sim.cameraTrauma[a.humanIndex] = Math.min(1, sim.cameraTrauma[a.humanIndex] + 0.35);
             }
@@ -859,7 +892,7 @@ export function stepRaceSimulation(
               type: 'collision',
               buggyId: a.id,
               humanIndex: a.humanIndex,
-              intensity: Math.min(1, Math.abs(relNormal) / 20),
+              intensity: severity,
               x: (a.x + b.x) * 0.5,
               y: (a.y + b.y) * 0.5,
               z: (a.z + b.z) * 0.5,

@@ -125,6 +125,7 @@ export interface TrackSample {
   nz: number;
   yaw: number;
   bank: number;
+  curvature: number;
 }
 
 interface Harmonic {
@@ -198,12 +199,28 @@ const TRACK_CURVES: Record<
   },
 };
 
-function startFinishEnvelope(s: number, lengthMeters: number): [number, number] {
+// Local S-curves add distinct technical sections without making the forward course coordinate ambiguous.
+const TURN_SECTIONS: Record<TrackId, readonly [start: number, length: number, width: number][]> = {
+  redrock: [[218, 224, 16], [624, 188, -12], [1015, 245, 19]],
+  pinecrest: [[158, 188, -14], [531, 182, 13], [891, 203, -15]],
+  saltflats: [[270, 278, 18], [775, 231, -15], [1091, 242, 16]],
+  harbor: [[153, 186, 13], [438, 184, -12], [793, 207, 16], [1110, 215, -15]],
+  riviera: [[202, 216, -16], [563, 223, 17], [907, 190, -12]],
+};
+const ROUTE_SECTION_PERIOD = 1450;
+
+function startFinishEnvelope(s: number, lengthMeters: number): [number, number, number] {
   const startT = Math.min(1, Math.max(0, (s - 15) / 85));
   const endT = Math.min(1, Math.max(0, (lengthMeters + 15 - s) / 85));
-  const s1 = startT * startT * (3 - 2 * startT);
-  const s2 = endT * endT * (3 - 2 * endT);
-  return s1 <= s2 ? [s1, 6 * startT * (1 - startT) / 85] : [s2, -6 * endT * (1 - endT) / 85];
+  const envelope = (t: number) => t ** 3 * (10 + t * (-15 + 6 * t));
+  const s1 = envelope(startT);
+  const s2 = envelope(endT);
+  const entering = s1 <= s2;
+  const t = entering ? startT : endT;
+  const weight = entering ? s1 : s2;
+  const slope = (entering ? 1 : -1) * 30 * t ** 2 * (1 - t) ** 2 / 85;
+  const acceleration = 60 * t * (1 - t) * (1 - 2 * t) / (85 * 85);
+  return [weight, slope, acceleration];
 }
 
 export function sampleTrackAt(
@@ -213,16 +230,33 @@ export function sampleTrackAt(
 ): TrackSample {
   const s = Math.max(-60, Math.min(lengthMeters + 220, rawS));
   const curve = TRACK_CURVES[trackId];
-  const [env, envSlope] = startFinishEnvelope(s, lengthMeters);
+  const [env, envSlope, envAcceleration] = startFinishEnvelope(s, lengthMeters);
 
   let x = 0;
   let dxds = 0;
+  let d2xds2 = 0;
   for (const h of curve.xHarmonics) {
-    const val = Math.sin(s * h.freq + h.phase) - Math.sin(h.phase);
-    const dval = Math.cos(s * h.freq + h.phase) * h.freq;
-    x += h.amp * val * env;
-    dxds += h.amp * (dval * env + val * envSlope);
+    const angle = s * h.freq + h.phase;
+    const sine = Math.sin(angle);
+    x += h.amp * (sine - Math.sin(h.phase));
+    dxds += h.amp * Math.cos(angle) * h.freq;
+    d2xds2 -= h.amp * sine * h.freq * h.freq;
   }
+  const local = s % ROUTE_SECTION_PERIOD;
+  for (const [start, length, width] of TURN_SECTIONS[trackId]) {
+    const u = (local - start) / length;
+    if (u <= 0 || u >= 1) continue;
+    const frequency = 2 * Math.PI / length;
+    const sine = Math.sin(2 * Math.PI * u);
+    const cosine = Math.cos(2 * Math.PI * u);
+    // sin(2πu) multiplied by a smooth window keeps position, tangent and banking continuous.
+    x += width * 0.5 * (sine - sine * cosine);
+    dxds += width * 0.5 * frequency * (cosine - Math.cos(4 * Math.PI * u));
+    d2xds2 += width * 0.5 * frequency ** 2 * (-sine + 2 * Math.sin(4 * Math.PI * u));
+  }
+  d2xds2 = d2xds2 * env + 2 * dxds * envSlope + x * envAcceleration;
+  dxds = dxds * env + x * envSlope;
+  x *= env;
 
   let y = 0;
   let dyds = 0;
@@ -248,9 +282,31 @@ export function sampleTrackAt(
   const nx = -htz;
   const nz = htx;
   const yaw = Math.atan2(-htx, -htz);
-  const bank = Math.max(-0.12, Math.min(0.12, -dxds * 0.14));
+  const curvature = -dzds * d2xds2 / Math.hypot(dxds, dzds) ** 3;
+  const bank = -Math.tanh(curvature * 27) * 0.32 * env;
 
-  return { s, x, y, z, tx, ty, tz, nx, nz, yaw, bank };
+  return { s, x, y, z, tx, ty, tz, nx, nz, yaw, bank, curvature };
+}
+
+export function getUpcomingCorner(trackId: TrackId, distance: number, length: number) {
+  let apex: TrackSample | undefined;
+  for (let look = 11; look <= 127 && distance + look < length - 35; look += 7) {
+    const sample = sampleTrackAt(trackId, distance + look, length);
+    if (Math.abs(sample.curvature) < 0.0085) {
+      if (apex) break;
+      continue;
+    }
+    if (apex && Math.sign(apex.curvature) !== Math.sign(sample.curvature)) break;
+    if (!apex || Math.abs(sample.curvature) > Math.abs(apex.curvature)) apex = sample;
+  }
+  if (!apex) return null;
+  const radius = 1 / Math.abs(apex.curvature);
+  const lateralLimit = 23 + Math.abs(Math.sin(apex.bank)) * 9.81;
+  return {
+    right: apex.curvature > 0,
+    distance: Math.round((apex.s - distance) / 5) * 5,
+    speedKmh: Math.min(180, Math.round(Math.sqrt(radius * lateralLimit) * 3.6 / 5) * 5),
+  };
 }
 
 export function trackToWorld(
@@ -282,8 +338,11 @@ export function worldToTrackCoord(
     const dz = z - sample.z;
     const horizLen = Math.hypot(sample.tx, sample.tz) || 1;
     const along = (dx * sample.tx + dz * sample.tz) / horizLen;
+    if (Math.abs(along) < 0.0001) break;
     const horizontalSpeed = curve.zCompression * horizLen / -sample.tz;
-    s = Math.max(-50, Math.min(lengthMeters + 210, s + along / horizontalSpeed));
+    const lateral = dx * sample.nx + dz * sample.nz;
+    const change = along / (horizontalSpeed * Math.max(0.45, 1 - lateral * sample.curvature));
+    s = Math.max(-50, Math.min(lengthMeters + 210, s + Math.max(-32, Math.min(32, change))));
   }
 
   const sample = sampleTrackAt(trackId, s, lengthMeters);
@@ -358,9 +417,16 @@ export function groundHeightAt(
   z: number,
   ramps: TrackRamp[],
   lengthMeters: number = DEFAULT_RACE_LENGTH_METERS,
-): { groundY: number; onRoad: boolean; rampSlope: number } {
+): { groundY: number; onRoad: boolean; rampSlope: number; bank: number } {
+  const { lateralOffset, sample } = worldToTrackCoord(trackId, x, z, lengthMeters);
+  return trackSurfaceAt(trackId, sample, lateralOffset, ramps);
+}
+
+export function trackSurfaceAt(trackId: TrackId, sample: TrackSample, lateralOffset: number, ramps: TrackRamp[]) {
   const track = TRACKS[trackId];
-  const { s, lateralOffset, sample } = worldToTrackCoord(trackId, x, z, lengthMeters);
+  const { s } = sample;
+  const x = sample.x + sample.nx * lateralOffset;
+  const z = sample.z + sample.nz * lateralOffset;
   const absOff = Math.abs(lateralOffset);
   const onRoad = absOff <= track.halfWidth;
 
@@ -387,5 +453,5 @@ export function groundHeightAt(
     }
   }
 
-  return { groundY, onRoad, rampSlope };
+  return { groundY, onRoad, rampSlope, bank: sample.bank };
 }

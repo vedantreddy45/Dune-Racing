@@ -238,7 +238,7 @@ export const GaragePanel: React.FC<GaragePanelProps> = ({
           className="w-full py-2.5 px-4 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 cursor-pointer"
         >
           <Play className="w-4 h-4 fill-current" />
-          <span>{inOnlineLobby ? 'Save & Return to Room' : 'Race Now'}</span>
+          <span>{inOnlineLobby ? 'Save & Return to Room' : mode === 'online' ? 'Save & Return to Setup' : 'Race Now'}</span>
         </button>
       </div>
     </div>

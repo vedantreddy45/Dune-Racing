@@ -149,8 +149,15 @@ export class PooledParticleSystem {
     }
   }
 
+  public clear(): void {
+    for (const slot of this.slots) slot.life = 0;
+    this.update(0);
+    this.cursor = 0;
+  }
+
   public dispose(): void {
     this.mesh.parent?.remove(this.mesh);
+    this.mesh.dispose();
     this.geometry.dispose();
     this.material.dispose();
   }

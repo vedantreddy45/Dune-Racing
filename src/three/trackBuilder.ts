@@ -4,6 +4,7 @@ import {
   sampleTrackAt,
   TRACKS,
   trackToWorld,
+  trackSurfaceAt,
 } from '../game/tracks';
 import { RaceSimulation, TrackId } from '../game/types';
 import { createTrackTextures, TrackTextures } from './textures';
@@ -11,6 +12,7 @@ import { createTrackTextures, TrackTextures } from './textures';
 export interface TrackSceneHandle {
   group: THREE.Group;
   pickupMeshes: THREE.Group[];
+  contactShadowMap: THREE.Texture;
   syncDynamicEntities: (sim: RaceSimulation, elapsed: number) => void;
   dispose: () => void;
 }
@@ -79,9 +81,12 @@ function buildRoadAndTerrainGeometry(
     const sample = sampleTrackAt(trackId, s, lengthMeters);
     for (let j = 0; j < cols; j++) {
       const off = latOffsets[j];
-      const wx = sample.x + sample.nx * off;
-      const wz = sample.z + sample.nz * off;
-      const { groundY } = groundHeightAt(trackId, wx, wz, ramps, lengthMeters);
+      // Beyond the near shoulder, widen terrain along the global X axis to keep tight corners from folding the hillside mesh.
+      const t = Math.min(1, Math.max(0, (Math.abs(off) - halfWidth - 2) / 24));
+      const fade = t * t * (3 - 2 * t);
+      const wx = sample.x + (sample.nx * (1 - fade) + fade) * off;
+      const wz = sample.z + sample.nz * off * (1 - fade);
+      const { groundY } = trackSurfaceAt(trackId, sample, off, ramps);
       const isInner = Math.abs(off) <= halfWidth + 1;
       tVerts.push(wx, isInner ? groundY - 0.18 : groundY, wz);
       tUvs.push((off + 135) / 270, s / 45);
@@ -178,12 +183,15 @@ export function buildTrackSceneContent(
   );
   geometries.push(roadGeo, terrainGeo);
 
-  const roadMat = new THREE.MeshStandardMaterial({
+  const wet = track.biome === 'urban';
+  const roadMat = new THREE.MeshPhysicalMaterial({
     map: textures.roadMap,
     bumpMap: textures.roadBump,
-    bumpScale: 0.22,
-    roughness: 0.88,
-    metalness: 0.04,
+    bumpScale: wet ? 0.09 : 0.22,
+    roughness: wet ? 0.39 : 0.88,
+    metalness: wet ? 0.12 : 0.04,
+    clearcoat: wet ? 0.65 : 0,
+    clearcoatRoughness: 0.28,
   });
   const terrainMat = new THREE.MeshStandardMaterial({
     map: textures.terrainMap,
@@ -230,6 +238,102 @@ export function buildTrackSceneContent(
   group.add(new THREE.Mesh(edgeGeo, edgeMat));
   geometries.push(edgeGeo);
   materials.push(edgeMat);
+
+  if (sim.mode === 'timeTrial') {
+    const postGeo = new THREE.BoxGeometry(0.20, 2.35, 0.20);
+    const postMat = new THREE.MeshBasicMaterial({ color: '#55dbeb', toneMapped: false });
+    const baselineGeo = new THREE.PlaneGeometry(track.halfWidth * 1.92, 0.27);
+    baselineGeo.rotateX(-Math.PI / 2);
+    const baselineMat = new THREE.MeshBasicMaterial({ color: '#54cadc', depthWrite: false });
+    for (const sector of [1, 2]) {
+      const s = sim.lengthMeters * sector / 3;
+      const center = trackToWorld(sim.trackId, s, 0, sim.lengthMeters);
+      const ribbon = new THREE.Mesh(baselineGeo, baselineMat);
+      ribbon.position.set(center.x, center.y + 0.065, center.z);
+      ribbon.rotation.order = 'YXZ';
+      ribbon.rotation.set(Math.asin(center.sample.ty), center.sample.yaw, center.sample.bank);
+      group.add(ribbon);
+      for (const side of [-1, 1]) {
+        const point = trackToWorld(sim.trackId, s, side * (track.halfWidth + 0.4), sim.lengthMeters);
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(point.x, point.y + 1.12, point.z);
+        group.add(post);
+      }
+    }
+    geometries.push(postGeo, baselineGeo);
+    materials.push(postMat, baselineMat);
+  }
+
+  const boardGeometry = new THREE.PlaneGeometry(2.7, 0.88);
+  geometries.push(boardGeometry);
+  const chevrons = [-1, 1].map((direction) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 44;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#111b27';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#ffd69d';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+    ctx.strokeStyle = '#fff2bc';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const x of [30, 63, 96]) {
+      ctx.beginPath();
+      ctx.moveTo(x - direction * 7, 10);
+      ctx.lineTo(x + direction * 6, 22);
+      ctx.lineTo(x - direction * 7, 34);
+      ctx.stroke();
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+    materials.push(material);
+    return { texture, material };
+  });
+  const poleGeometry = new THREE.BoxGeometry(0.11, 1.65, 0.11);
+  const poleMaterial = new THREE.MeshStandardMaterial({ color: '#454957', roughness: 0.8 });
+  geometries.push(poleGeometry);
+  materials.push(poleMaterial);
+  const signTransforms: THREE.Matrix4[][] = [[], []];
+  const poleTransforms: THREE.Matrix4[] = [];
+  const signAnchor = new THREE.Object3D();
+  let lastCorner = 0;
+  for (let s = 105; s < sim.lengthMeters - 75; s += 8) {
+    const point = sampleTrackAt(sim.trackId, s, sim.lengthMeters);
+    const kink = Math.abs(point.curvature);
+    if (kink < 0.011 || s - lastCorner < 60) continue;
+    if (kink < Math.abs(sampleTrackAt(sim.trackId, s - 8, sim.lengthMeters).curvature) ||
+      kink < Math.abs(sampleTrackAt(sim.trackId, s + 8, sim.lengthMeters).curvature)) continue;
+    lastCorner = s;
+    const outside = -Math.sign(point.curvature) * (track.halfWidth + 1.5);
+    const direction = point.curvature > 0 ? 1 : 0;
+    for (const segment of [-15, 0, 14]) {
+      const place = trackToWorld(sim.trackId, s + segment, outside, sim.lengthMeters);
+      const ground = trackSurfaceAt(sim.trackId, place.sample, outside, sim.ramps).groundY;
+      signAnchor.position.set(place.x, ground + 1.63, place.z);
+      signAnchor.rotation.y = place.sample.yaw;
+      signAnchor.updateMatrix();
+      signTransforms[direction].push(signAnchor.matrix.clone());
+      signAnchor.position.y = ground + 0.82;
+      signAnchor.updateMatrix();
+      poleTransforms.push(signAnchor.matrix.clone());
+    }
+  }
+
+  const addSignInstances = (geometry: THREE.BufferGeometry, material: THREE.Material, transforms: THREE.Matrix4[]) => {
+    if (!transforms.length) return;
+    const instances = new THREE.InstancedMesh(geometry, material, transforms.length);
+    transforms.forEach((matrix, index) => instances.setMatrixAt(index, matrix));
+    instances.computeBoundingSphere();
+    group.add(instances);
+  };
+  addSignInstances(poleGeometry, poleMaterial, poleTransforms);
+  for (let direction = 0; direction < chevrons.length; direction++) {
+    addSignInstances(boardGeometry, chevrons[direction].material, signTransforms[direction]);
+  }
 
   // 2. Arches: Start (s=24), 1km milestones, and Finish at sim.lengthMeters
   group.add(
@@ -491,7 +595,10 @@ export function buildTrackSceneContent(
   if (track.biome === 'urban' || track.biome === 'coast') {
     const urban = track.biome === 'urban';
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const boxes: { s: number; offset: number; lift: number; width: number; height: number; depth: number; color: string }[] = [];
+    const boxes: { s: number; offset: number; lift: number; width: number; height: number; depth: number; color: string; lit?: boolean }[] = [];
+    const poolVerts: number[] = [];
+    const poolColors: number[] = [];
+    const poolIndices: number[] = [];
     for (let s = 35; s < sim.lengthMeters; s += 15) {
       for (const side of [-1, 1]) {
         if (!urban && side < 0) continue;
@@ -499,41 +606,94 @@ export function buildTrackSceneContent(
           width: 0.48, height: 0.78, depth: 14, color: urban ? '#73768a' : '#c0b7a7' });
       }
     }
-    for (let s = 55, i = 0; s < sim.lengthMeters; s += 58, i++) {
+    for (let s = urban ? 18 : 55, i = 0; s < sim.lengthMeters; s += urban ? 39 : 58, i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const offset = side * (track.halfWidth + 2.6);
       boxes.push({ s, offset, lift: 3.2, width: 0.19, height: 6.5, depth: 0.19, color: '#4e5663' });
-      boxes.push({ s, offset: offset - side * 0.85, lift: 6.3, width: 1.9, height: 0.18, depth: 0.5, color: '#ffdc97' });
+      boxes.push({ s, offset: offset - side * 0.85, lift: 6.3, width: 1.9, height: 0.18, depth: 0.5, color: i % 4 < 2 ? '#ffc079' : '#a3ddff', lit: urban });
       if (urban) {
+        const edge = side * (track.halfWidth - 3);
+        const light = new THREE.Color(i % 4 < 2 ? '#ffc786' : '#75baff');
+        const base = poolVerts.length / 3;
+        for (let row = -3; row <= 3; row++) {
+          for (let col = -3; col <= 3; col++) {
+            const d = Math.max(0, s + row * 4.8);
+            const offset = Math.max(-track.halfWidth, Math.min(track.halfWidth, edge + col * 2.2));
+            const point = trackToWorld(sim.trackId, d, offset, sim.lengthMeters);
+            const falloff = Math.max(0, 1 - Math.hypot(row, col) / 3);
+            poolVerts.push(point.x, point.y + 0.075, point.z);
+            poolColors.push(light.r, light.g, light.b, 0.40 * falloff ** 1.4);
+          }
+        }
+        for (let row = 0; row < 6; row++) {
+          for (let col = 0; col < 6; col++) {
+            const a = base + row * 7 + col;
+            poolIndices.push(a, a + 1, a + 7, a + 1, a + 8, a + 7);
+          }
+        }
+        if (i === 0 || i % 7 === 0) {
+          const craneOffset = side * (track.halfWidth + 31);
+          for (const longitudinal of [-8, 8]) {
+            boxes.push({ s: s + longitudinal, offset: craneOffset, lift: 12,
+              width: 2.1, height: 24, depth: 2.1, color: '#aa5d32' });
+          }
+          boxes.push({ s, offset: craneOffset - side * 8, lift: 24,
+            width: 24, height: 1.5, depth: 2.5, color: '#d28c40' });
+          boxes.push({ s, offset: craneOffset - side * 16, lift: 20,
+            width: 0.14, height: 8, depth: 0.14, color: '#637284' });
+          boxes.push({ s, offset: craneOffset - side * 16, lift: 16,
+            width: 2.5, height: 0.31, depth: 1.6, color: '#db9252' });
+          boxes.push({ s, offset: craneOffset, lift: 25,
+            width: 0.35, height: 0.37, depth: 0.35, color: '#ff5151', lit: true });
+        }
         const height = 7 + (i * 11 % 17);
         const buildingOffset = side * (track.halfWidth + 18);
         boxes.push({ s, offset: buildingOffset, lift: height / 2 - 0.2,
           width: 23, height, depth: 34, color: ['#344355', '#61546a', '#475169'][i % 3] });
         for (let window = -12; window <= 12; window += 4) {
           boxes.push({ s: s + window, offset: buildingOffset - side * 11.52, lift: height - 2,
-            width: 0.12, height: 0.85, depth: 2, color: window % 8 === 0 ? '#f4cb79' : '#8ac9dd' });
+            width: 0.12, height: 0.85, depth: 2, color: window % 8 === 0 ? '#f4cb79' : '#8ac9dd', lit: (i + window) % 3 !== 0 });
         }
         boxes.push({ s: s + 22, offset: buildingOffset + side * 1.8, lift: 1.25,
           width: 3.2, height: 2.5, depth: 10, color: ['#b04c43', '#346e8a', '#b18953'][i % 3] });
       }
     }
     const boxMat = new THREE.MeshStandardMaterial({ roughness: 0.79, metalness: urban ? 0.19 : 0.06 });
-    const props = new THREE.InstancedMesh(boxGeo, boxMat, boxes.length);
-    boxes.forEach(({ s, offset, lift, width, height, depth, color }, index) => {
-      const point = trackToWorld(sim.trackId, s, offset, sim.lengthMeters);
-      const { groundY } = groundHeightAt(sim.trackId, point.x, point.z, sim.ramps, sim.lengthMeters);
-      dummy.position.set(point.x, groundY + lift, point.z);
-      dummy.rotation.set(0, point.sample.yaw, 0);
-      dummy.scale.set(width, height, depth);
-      dummy.updateMatrix();
-      props.setMatrixAt(index, dummy.matrix);
-      props.setColorAt(index, new THREE.Color(color));
-    });
-    props.computeBoundingSphere();
-    props.receiveShadow = true;
-    group.add(props);
+    const lampMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+    for (const lit of [false, true]) {
+      const batch = boxes.filter((box) => Boolean(box.lit) === lit);
+      if (!batch.length) continue;
+      const props = new THREE.InstancedMesh(boxGeo, lit ? lampMat : boxMat, batch.length);
+      batch.forEach(({ s, offset, lift, width, height, depth, color }, index) => {
+        const point = trackToWorld(sim.trackId, s, offset, sim.lengthMeters);
+        const { groundY } = groundHeightAt(sim.trackId, point.x, point.z, sim.ramps, sim.lengthMeters);
+        dummy.position.set(point.x, groundY + lift, point.z);
+        dummy.rotation.set(0, point.sample.yaw, 0);
+        dummy.scale.set(width, height, depth);
+        dummy.updateMatrix();
+        props.setMatrixAt(index, dummy.matrix);
+        props.setColorAt(index, new THREE.Color(color));
+      });
+      props.computeBoundingSphere();
+      props.receiveShadow = !lit;
+      group.add(props);
+    }
     geometries.push(boxGeo);
-    materials.push(boxMat);
+    materials.push(boxMat, lampMat);
+    if (urban) {
+      const pools = new THREE.BufferGeometry();
+      pools.setAttribute('position', new THREE.Float32BufferAttribute(poolVerts, 3));
+      pools.setAttribute('color', new THREE.Float32BufferAttribute(poolColors, 4));
+      pools.setIndex(poolIndices);
+      const poolMat = new THREE.MeshBasicMaterial({
+        vertexColors: true, depthWrite: false, transparent: true,
+        blending: THREE.AdditiveBlending, toneMapped: false,
+        polygonOffset: true, polygonOffsetFactor: -1,
+      });
+      group.add(new THREE.Mesh(pools, poolMat));
+      geometries.push(pools);
+      materials.push(poolMat);
+    }
     if (!urban) {
       const waterGeo = new THREE.PlaneGeometry(700, sim.lengthMeters + 600);
       const waterMat = new THREE.MeshStandardMaterial({ color: '#187a9c', roughness: 0.37, metalness: 0.26 });
@@ -667,9 +827,14 @@ export function buildTrackSceneContent(
   return {
     group,
     pickupMeshes,
+    contactShadowMap: textures.contactShadowMap,
     syncDynamicEntities,
     dispose: () => {
+      group.traverse((object) => {
+        if (object instanceof THREE.InstancedMesh) object.dispose();
+      });
       textures.dispose();
+      for (const chevron of chevrons) chevron.texture.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

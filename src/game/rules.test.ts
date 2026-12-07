@@ -8,11 +8,13 @@ import {
 } from './leaderboard.ts';
 import {
   activatePowerUp,
+  buildHudSnapshot,
   computeBuggyStats,
   createRaceSimulation,
   stepRaceSimulation,
 } from './physics.ts';
 import {
+  getUpcomingCorner,
   TRACK_LIST,
   distanceKmToMeters,
   groundHeightAt,
@@ -20,6 +22,11 @@ import {
   trackToWorld,
   worldToTrackCoord,
 } from './tracks.ts';
+import { createDriftAttack, updateDriftAttack, driftTargets, driftMedal } from './driftAttack.ts';
+import { draftTarget, radarContacts } from './racecraft.ts';
+import { roomStartBlocker } from './roomRules.ts';
+import { TimeTrialRecorder, nextTrialMedal, sampleGhost, trialMedal, trialTargets } from './timeTrial.ts';
+import { readStandardPad } from './gamepad.ts';
 import type { BuggyConfig, PlayerControlInput } from './types.ts';
 
 const p1Config: BuggyConfig = {
@@ -64,6 +71,51 @@ test('track spline maps world coordinates back to s and lateralOffset for 2km, 3
       assert.ok(startSample.tz < -0.9, 'Start tangent faces -Z');
     }
   }
+});
+
+test('all routes alternate banked turns and retain stable projection at both road edges', () => {
+  for (const track of TRACK_LIST) {
+    for (const length of [2000, 3000, 5000]) {
+      let left = 0;
+      let right = 0;
+      for (let s = 110; s < length - 80; s += 15) {
+        const sample = sampleTrackAt(track.id, s, length);
+        if (Math.abs(sample.bank) < 0.06) continue;
+        if (sample.curvature > 0) right++;
+        else left++;
+        const outside = -Math.sign(sample.curvature) * track.halfWidth;
+        const edge = trackToWorld(track.id, s, outside, length);
+        const inner = trackToWorld(track.id, s, -outside, length);
+        assert.ok(edge.y > inner.y, `${track.id} outside edge is banked upward at ${s}`);
+        const projected = worldToTrackCoord(track.id, edge.x, edge.z, length);
+        assert.ok(Math.abs(projected.s - s) < 0.03, `${track.id} edge at ${s} has stable projection`);
+        assert.ok(Math.abs(projected.lateralOffset - outside) < 0.03);
+      }
+      assert.ok(left > 2 && right > 2, `${track.id} has left and right banked turns`);
+      assert.ok(getUpcomingCorner(track.id, length - 30, length) === null);
+    }
+  }
+  assert.ok(getUpcomingCorner('harbor', 180, 2000));
+});
+
+test('handbrake initiates a measured drift, then grip returns after release', () => {
+  const sim = createRaceSimulation({
+    trackId: 'harbor', distanceKm: 2, mode: 'timeTrial', p1Config, skipCountdown: true,
+  });
+  const [car] = sim.buggies;
+  Object.assign(car, { speed: 27, vx: 0, vz: -27 });
+  for (let i = 0; i < 17; i++) {
+    stepRaceSimulation(sim, 0.02, [{ ...idleInput, throttle: 0.75, steer: 0.68, handbrake: true }]);
+  }
+  assert.ok(Math.abs(car.driftAngle) > 8, 'the car yaw diverges from its travel direction');
+  assert.ok(car.driftMeters > 1.5);
+  assert.ok(car.driftGrip > 0.85);
+  const held = car.driftGrip;
+  for (let i = 0; i < 30; i++) {
+    stepRaceSimulation(sim, 0.02, [{ ...idleInput, throttle: 1, steer: -0.15 }]);
+  }
+  assert.ok(car.driftGrip < held * 0.25);
+  assert.ok(car.bestDriftMeters > 1.5);
 });
 
 test('multiplayer supports up to 5 max opponents (6 total racers)', () => {
@@ -294,6 +346,187 @@ test('multiplayer grace expiry leaves an unfinished driver without a finish time
   assert.equal(sim.allFinished, true);
   assert.equal(sim.graceTimer, 0);
   assert.equal(sim.buggies[1].finishTime, null);
+});
+
+test('time trial uses one racer and removes random item pickups', () => {
+  const sim = createRaceSimulation({
+    trackId: 'riviera', distanceKm: 2, mode: 'timeTrial', p1Config,
+    maxOpponents: 5, skipCountdown: true,
+  });
+  assert.equal(sim.buggies.length, 1);
+  assert.equal(sim.pickups.length, 0);
+  assert.ok(sim.boostPads.length > 0);
+});
+
+test('ghost playback interpolates and crosses the yaw wrap without spinning', () => {
+  const recorder = new TimeTrialRecorder();
+  recorder.capture(0, { x: 0, y: 2, z: 10, yaw: 3.1 });
+  recorder.capture(0.07, { x: 1, y: 2, z: 8, yaw: 3.1 });
+  recorder.capture(0.4, { x: 8, y: 4, z: 2, yaw: -3.1 }, true);
+  const record = recorder.finish(0.4);
+  assert.equal(record.frames.length, 2);
+  const halfway = sampleGhost(record, 0.2);
+  assert.deepEqual(halfway?.slice(0, 4), [0.2, 4, 3, 6]);
+  assert.ok(Math.abs(Math.abs(halfway![4]) - Math.PI) < 0.0001);
+  assert.equal(sampleGhost(record, 0.5), null);
+});
+
+test('standard controller keeps analog triggers and edge-detects item use', () => {
+  const makePad = (x: number) => ({
+    connected: true, mapping: 'standard' as const, axes: [x],
+    buttons: Array.from({ length: 16 }, (_, i) => ({
+      value: i === 7 ? 0.7 : i === 6 ? 0.2 : i === 2 ? 1 : 0,
+    })),
+  });
+  const idleStick = readStandardPad(makePad(0.08), false)!;
+  assert.equal(Math.abs(idleStick.steer), 0);
+  assert.ok(Math.abs(idleStick.throttle - 0.5) < 0.001);
+  assert.equal(idleStick.useItemJustPressed, true);
+  const held = readStandardPad(makePad(1), true)!;
+  assert.equal(held.steer, -1);
+  assert.equal(held.useItemJustPressed, false);
+});
+
+test('medal targets scale with distance and award the best qualifying medal', () => {
+  const targets = trialTargets('harbor', 2);
+  assert.deepEqual(targets, { gold: 43, silver: 49, bronze: 58 });
+  assert.equal(trialMedal(43, targets), 'gold');
+  assert.equal(trialMedal(43.01, targets), 'silver');
+  assert.equal(trialMedal(58.01, targets), null);
+  assert.equal(nextTrialMedal('bronze'), 'silver');
+  assert.ok(trialTargets('harbor', 5).gold > targets.gold);
+});
+
+test('sector timing interpolates each first crossing and ignores reverse crossings', () => {
+  const recorder = new TimeTrialRecorder();
+  assert.equal(recorder.captureProgress(1, 50, 300), null);
+  assert.equal(recorder.captureProgress(2, 150, 300), 1);
+  assert.equal(recorder.getSplit(1), 1.5);
+  assert.equal(recorder.captureProgress(3, 90, 300), null);
+  assert.equal(recorder.captureProgress(4, 250, 300), 2);
+  assert.equal(recorder.getSplit(2), 3.6875);
+  assert.equal(recorder.captureProgress(5, 180, 300), null);
+  assert.deepEqual(recorder.finish(6).splits, [1.5, 3.6875]);
+});
+
+test('pro rivals carry more pace and deploy nitro compared with rookie rivals', () => {
+  function firstRival(aiDifficulty: 'rookie' | 'pro') {
+    const sim = createRaceSimulation({
+      trackId: 'saltflats', distanceKm: 2, mode: 'solo', p1Config,
+      maxOpponents: 1, aiDifficulty, skipCountdown: true,
+    });
+    sim.pickups.length = 0;
+    sim.boostPads.length = 0;
+    sim.ramps.length = 0;
+    const rival = sim.buggies.find((car) => !car.isHuman)!;
+    rival.aiDecisionTimer = 10;
+    for (let i = 0; i < 120; i++) stepRaceSimulation(sim, 0.025, [idleInput]);
+    return rival;
+  }
+  const rookie = firstRival('rookie');
+  const pro = firstRival('pro');
+  assert.ok(pro.s - rookie.s > 12);
+  assert.ok(pro.boostMeter < rookie.boostMeter);
+});
+
+test('online ready checks require guests and allow a host to race AI alone', () => {
+  const host = { clientId: 'host', config: p1Config, isHost: true, ready: true, slotIndex: 0 };
+  const guest = { clientId: 'guest', config: p2Config, isHost: false, ready: false, slotIndex: 1 };
+  assert.ok(roomStartBlocker([host], false));
+  assert.equal(roomStartBlocker([host], true), null);
+  assert.ok(roomStartBlocker([host, guest], true));
+  assert.equal(roomStartBlocker([host, { ...guest, ready: true }], false), null);
+});
+
+test('drift attack banks a controlled chain, loses an off-course chain, and disallows farming in reverse', () => {
+  const state = createDriftAttack();
+  const frame = { progress: 0, speed: 28, clean: true, finished: false, time: 0, dt: 0.025, angle: 24 };
+  for (let i = 0; i < 70; i++) {
+    frame.progress += 0.7;
+    frame.time += frame.dt;
+    updateDriftAttack(state, frame);
+  }
+  assert.equal(state.score, 0);
+  assert.ok(state.chain > 120 && state.multiplier > 1);
+
+  for (let i = 0; i < 18; i++) {
+    frame.time += frame.dt;
+    updateDriftAttack(state, { ...frame, angle: 0 });
+  }
+  const best = state.score;
+  assert.ok(best > 120);
+  assert.equal(state.bestChain, best);
+  assert.equal(state.notice, 'banked');
+
+  for (let i = 0; i < 18; i++) updateDriftAttack(state, { ...frame, progress: frame.progress - i });
+  assert.equal(state.chain, 0);
+  for (let i = 0; i < 24; i++) {
+    frame.progress += 0.7;
+    frame.time += frame.dt;
+    updateDriftAttack(state, frame);
+  }
+  assert.ok(state.chain > 18);
+  updateDriftAttack(state, { ...frame, clean: false });
+  assert.equal(state.score, best);
+  assert.equal(state.notice, 'lost');
+  assert.equal(driftMedal(driftTargets('pinecrest', 2).gold, driftTargets('pinecrest', 2)), 'gold');
+});
+
+test('drift attack runs alone on flat obstacles-free road and banks a clean finish', () => {
+  const sim = createRaceSimulation({ trackId: 'harbor', distanceKm: 2, mode: 'driftAttack', p1Config,
+    maxOpponents: 5, fillWithAi: true, skipCountdown: true });
+  assert.equal(sim.buggies.length, 1);
+  assert.equal(sim.pickups.length, 0);
+  assert.equal(sim.ramps.length, 0);
+  assert.equal(sim.boostPads.length, 0);
+  const attack = sim.driftAttack!;
+  attack.chain = 90;
+  attack.chainSeconds = 0.7;
+  const car = sim.buggies[0];
+  const gate = trackToWorld('harbor', 1999.65, 0, 2000);
+  Object.assign(car, { x: gate.x, y: gate.y, z: gate.z, yaw: gate.sample.yaw, speed: 40,
+    vx: -Math.sin(gate.sample.yaw) * 40, vz: -Math.cos(gate.sample.yaw) * 40 });
+  stepRaceSimulation(sim, 0.025, [idleInput]);
+  assert.equal(sim.allFinished, true);
+  assert.equal(attack.score, 90);
+  assert.equal(buildHudSnapshot(sim, 'gameover').driftAttack?.chain, 0);
+});
+
+test('draft and radar use each driver heading and ignore finished or distant cars', () => {
+  const sim = createRaceSimulation({ trackId: 'harbor', mode: 'splitscreen', p1Config, p2Config,
+    fillWithAi: false, skipCountdown: true });
+  const [driver, rival] = sim.buggies;
+  Object.assign(driver, { x: 0, y: 0, z: 0, yaw: 0, speed: 34 });
+  Object.assign(rival, { x: 0.4, y: 0, z: -12, yaw: 0, speed: 35 });
+  assert.ok(draftTarget(driver, sim.buggies) > 0.6);
+  assert.deepEqual(radarContacts(driver, sim.buggies)[0], { id: rival.id, lateral: 0.4, ahead: 12, human: true });
+  assert.equal(draftTarget(rival, sim.buggies), 0);
+  rival.x = 4.8;
+  assert.equal(draftTarget(driver, sim.buggies), 0);
+  assert.equal(radarContacts(driver, sim.buggies).length, 1);
+  rival.finished = true;
+  assert.equal(radarContacts(driver, sim.buggies).length, 0);
+});
+
+test('slipstream builds speed and nitro charge in the simulation', () => {
+  function drive(lateral: number) {
+    const sim = createRaceSimulation({
+      trackId: 'harbor', distanceKm: 2, mode: 'splitscreen', p1Config, p2Config,
+      fillWithAi: false, skipCountdown: true,
+    });
+    const [driver, rival] = sim.buggies;
+    Object.assign(driver, { x: 0, y: 0, z: -2, yaw: 0, speed: 41, vz: -41, boostMeter: 10 });
+    Object.assign(rival, { x: lateral, y: 0, z: -14, yaw: 0, speed: 41, vz: -41 });
+    const throttle = { ...idleInput, throttle: 1 };
+    for (let i = 0; i < 19; i++) stepRaceSimulation(sim, 0.02, [throttle, throttle]);
+    return driver;
+  }
+  const inWake = drive(0);
+  const outside = drive(6);
+  assert.ok(inWake.draftStrength > 0.5);
+  assert.equal(outside.draftStrength, 0);
+  assert.ok(inWake.speed > outside.speed);
+  assert.ok(inWake.boostMeter > outside.boostMeter);
 });
 
 test('leaderboard filters by track and distance (2km, 3km, 5km)', () => {

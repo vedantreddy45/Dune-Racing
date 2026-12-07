@@ -1,3 +1,5 @@
+import { createDriftAttack, updateDriftAttack } from './driftAttack.ts';
+import { draftTarget, radarContacts } from './racecraft.ts';
 import {
   distanceKmToMeters,
   getTrackBoostPads,
@@ -9,6 +11,7 @@ import {
   worldToTrackCoord,
 } from './tracks.ts';
 import type {
+  AiDifficulty,
   BuggyConfig,
   BuggyState,
   BuggyStats,
@@ -66,6 +69,7 @@ export function createRaceSimulation(params: {
   humanSlots?: HumanSlotSpec[];
   maxOpponents?: number; // 1..5
   fillWithAi?: boolean;
+  aiDifficulty?: AiDifficulty;
   skipCountdown?: boolean;
 }): RaceSimulation {
   const {
@@ -77,14 +81,17 @@ export function createRaceSimulation(params: {
     humanSlots,
     maxOpponents = 3,
     fillWithAi = true,
+    aiDifficulty = 'club',
     skipCountdown = false,
   } = params;
 
   const lengthMeters = distanceKmToMeters(distanceKm);
   const clampedOpponents = Math.max(1, Math.min(5, maxOpponents));
-  const ramps = getTrackRamps(trackId, lengthMeters);
-  const boostPads = getTrackBoostPads(trackId, lengthMeters);
-  const pickupSpawns = getTrackPickups(trackId, lengthMeters);
+  const scoreEvent = mode === 'driftAttack';
+  const soloEvent = mode === 'timeTrial' || scoreEvent;
+  const ramps = scoreEvent ? [] : getTrackRamps(trackId, lengthMeters);
+  const boostPads = scoreEvent ? [] : getTrackBoostPads(trackId, lengthMeters);
+  const pickupSpawns = soloEvent ? [] : getTrackPickups(trackId, lengthMeters);
 
   const pickups = pickupSpawns.map((sp) => {
     const world = trackToWorld(trackId, sp.s, sp.offset, lengthMeters);
@@ -110,7 +117,7 @@ export function createRaceSimulation(params: {
 
   // Total grid size = 1 + clampedOpponents (e.g., 2..5 opponents => 3..6 racers),
   // or if fillWithAi is false in online mode, just the connected human slots.
-  const targetTotalRacers = fillWithAi
+  const targetTotalRacers = fillWithAi && !soloEvent
     ? Math.max(resolvedHumans.length, 1 + clampedOpponents)
     : resolvedHumans.length;
   const aiCount = Math.max(0, targetTotalRacers - resolvedHumans.length);
@@ -177,6 +184,12 @@ export function createRaceSimulation(params: {
       lateralOffset: offset,
       boostMeter: 100,
       isBoosting: false,
+      isBraking: false,
+      draftStrength: 0,
+      driftGrip: 0,
+      driftAngle: 0,
+      driftMeters: 0,
+      bestDriftMeters: 0,
       heldPowerUp: null,
       nitroTimer: 0,
       shieldTimer: 0,
@@ -197,6 +210,8 @@ export function createRaceSimulation(params: {
     lengthMeters,
     mode,
     buggies,
+    aiDifficulty,
+    driftAttack: scoreEvent ? createDriftAttack() : null,
     pickups,
     ramps,
     boostPads,
@@ -222,15 +237,17 @@ function wrapAngle(angle: number): number {
 }
 
 function computeAiInput(sim: RaceSimulation, ai: BuggyState, dt: number): PlayerControlInput {
+  const pro = sim.aiDifficulty === 'pro';
+  const rookie = sim.aiDifficulty === 'rookie';
   ai.aiDecisionTimer -= dt;
   if (ai.aiDecisionTimer <= 0) {
-    ai.aiDecisionTimer = 0.6 + Math.random() * 0.8;
-    let bestOffset = Math.sin(ai.s * 0.015 + ai.rank) * 3.5;
+    ai.aiDecisionTimer = pro ? 0.32 + Math.random() * 0.34 : 0.6 + Math.random() * 0.8;
+    let bestOffset = Math.sin(ai.s * 0.015 + ai.rank) * (pro ? 2.7 : 3.5);
 
     const leadHumanNow = sim.buggies
       .filter((b) => b.isHuman)
       .reduce((max, h) => Math.max(max, h.s), 0);
-    if (ai.s <= leadHumanNow + 5) {
+    if (pro || (!rookie && ai.s <= leadHumanNow + 5)) {
       for (const p of sim.pickups) {
         if (p.cooldown <= 0 && p.s > ai.s + 8 && p.s < ai.s + 55) {
           bestOffset = p.offset;
@@ -255,44 +272,40 @@ function computeAiInput(sim: RaceSimulation, ai: BuggyState, dt: number): Player
     ai.aiTargetOffset = Math.max(-halfW, Math.min(halfW, bestOffset));
   }
 
-  const lookAheadS = Math.min(sim.lengthMeters + 40, ai.s + 17 + Math.abs(ai.speed) * 0.36);
+  const lookAheadS = Math.min(sim.lengthMeters + 40, ai.s + (pro ? 15 : 17) + Math.abs(ai.speed) * (pro ? 0.44 : 0.36));
   const targetWorld = trackToWorld(sim.trackId, lookAheadS, ai.aiTargetOffset, sim.lengthMeters);
   const dx = targetWorld.x - ai.x;
   const dz = targetWorld.z - ai.z;
   const desiredYaw = Math.atan2(-dx, -dz);
   const angleErr = wrapAngle(desiredYaw - ai.yaw);
-  const steer = Math.max(-1, Math.min(1, angleErr * 2.1));
+  const steer = Math.max(-1, Math.min(1, angleErr * (pro ? 2.55 : 2.1)));
 
   const humans = sim.buggies.filter((b) => b.isHuman);
   const leadHumanS = humans.reduce((max, h) => Math.max(max, h.s), 0);
   const gap = ai.s - leadHumanS;
-  let throttle = 0.94;
-  const boost = false;
-
-  if (gap > 6) {
-    throttle = 0.78;
-  } else if (gap < -20) {
-    throttle = 1.0;
-  }
+  let throttle = rookie ? (gap > 5 ? 0.72 : 0.83)
+    : pro ? 1 : gap > 6 ? 0.78 : gap < -20 ? 1 : 0.94;
+  const boost = pro && ai.grounded && ai.speed > 19 && Math.abs(angleErr) < 0.10 &&
+    ai.boostMeter > (ai.isBoosting ? 14 : 56);
 
   if (Math.abs(angleErr) > 0.22) throttle *= Math.max(0.64, 1 - Math.abs(angleErr) * 0.7);
 
   let useItemJustPressed = false;
   if (ai.heldPowerUp) {
     if (ai.heldPowerUp === 'nitro' || ai.heldPowerUp === 'magnet') {
-      if (gap < 15) useItemJustPressed = true;
+      if (!rookie && (pro || gap < 15)) useItemJustPressed = true;
     } else if (ai.heldPowerUp === 'shield') {
       useItemJustPressed = true;
     } else if (ai.heldPowerUp === 'shockwave') {
       const nearRival = sim.buggies.some(
         (other) => other.id !== ai.id && Math.hypot(other.x - ai.x, other.z - ai.z) < 12,
       );
-      if (nearRival) useItemJustPressed = true;
+      if (!rookie && nearRival) useItemJustPressed = true;
     } else if (ai.heldPowerUp === 'oil') {
       const chaser = sim.buggies.some(
         (other) => other.id !== ai.id && other.s < ai.s && ai.s - other.s < 28,
       );
-      if (chaser) useItemJustPressed = true;
+      if (!rookie && chaser) useItemJustPressed = true;
     }
   }
 
@@ -496,8 +509,10 @@ export function stepRaceSimulation(
   }
 
   const track = TRACKS[sim.trackId];
+  const draftWakes = sim.buggies.length > 1 ? sim.buggies.map((car) => draftTarget(car, sim.buggies)) : [];
 
-  for (const buggy of sim.buggies) {
+  for (const [index, buggy] of sim.buggies.entries()) {
+    buggy.isBraking = false;
     if (buggy.nitroTimer > 0) buggy.nitroTimer = Math.max(0, buggy.nitroTimer - dt);
     if (buggy.shieldTimer > 0) buggy.shieldTimer = Math.max(0, buggy.shieldTimer - dt);
     if (buggy.spinOutTimer > 0) buggy.spinOutTimer = Math.max(0, buggy.spinOutTimer - dt);
@@ -539,13 +554,25 @@ export function stepRaceSimulation(
       activatePowerUp(sim, buggy);
     }
 
-    const drifting = buggy.grounded && buggy.speed > 17 && input.throttle < -0.05 && Math.abs(input.steer) > 0.38;
-    const wantsBoost = input.boost && buggy.boostMeter > (buggy.isBoosting && buggy.nitroTimer <= 0 ? 2 : 12) && input.throttle >= 0;
+    const handbrake = input.handbrake === true;
+    buggy.isBraking = buggy.grounded && (input.throttle < -0.05 || handbrake) && buggy.speed > 0.5;
+    const steerMagnitude = Math.abs(input.steer);
+    const brakeAndTurn = input.throttle < -0.05 && steerMagnitude > 0.38;
+    const canSlide = buggy.grounded && buggy.speed > 15 && buggy.spinOutTimer <= 0;
+    const loose = canSlide && ((handbrake && (steerMagnitude > 0.12 || buggy.driftGrip > 0.25)) || brakeAndTurn);
+    const targetDriftGrip = loose ? (handbrake ? 1 : 0.86) : 0;
+    const recovery = input.throttle > 0.1 ? 3.8 : 7.0;
+    buggy.driftGrip += (targetDriftGrip - buggy.driftGrip) * (1 - Math.exp(-(loose ? 12 : recovery) * dt));
+    const drifting = canSlide && (loose || buggy.driftGrip > 0.18);
+    const wake = !drifting && input.throttle > 0.16 && Math.abs(buggy.lateralOffset) <= track.halfWidth
+      ? (draftWakes[index] ?? 0) : 0;
+    buggy.draftStrength += (wake - buggy.draftStrength) * (1 - Math.exp(-(wake > 0 ? 4.8 : 9) * dt));
+    const wantsBoost = input.boost && buggy.boostMeter > (buggy.isBoosting && buggy.nitroTimer <= 0 ? 2 : 12) && input.throttle >= 0 && !handbrake;
     buggy.isBoosting = wantsBoost || buggy.nitroTimer > 0;
     if (wantsBoost && buggy.nitroTimer <= 0) {
       buggy.boostMeter = Math.max(0, buggy.boostMeter - dt * 34);
     } else {
-      const regenRate = drifting ? 24 : 8;
+      const regenRate = drifting ? 24 + Math.min(14, Math.abs(buggy.driftAngle) * 0.4) : 8 + 10 * buggy.draftStrength;
       buggy.boostMeter = Math.min(100, buggy.boostMeter + dt * regenRate);
     }
 
@@ -564,12 +591,12 @@ export function stepRaceSimulation(
         (0.35 + 0.65 * speedRatio) *
         (1 - 0.28 * Math.min(1, Math.abs(buggy.speed) / buggy.stats.topSpeed)) *
         reverseSign *
-        (buggy.grounded ? (drifting ? 1.17 : 1) : 0.30);
+        (buggy.grounded ? 1 + 0.37 * buggy.driftGrip : 0.30);
       buggy.yaw = wrapAngle(buggy.yaw + turnRate * dt);
     }
 
     const coordBefore = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
-    if (buggy.isHuman && buggy.grounded && Math.abs(input.steer) < 0.08 && buggy.speed > 12) {
+    if (buggy.isHuman && buggy.grounded && !drifting && Math.abs(input.steer) < 0.08 && buggy.speed > 12) {
       const yawDiff = wrapAngle(coordBefore.sample.yaw - buggy.yaw);
       if (Math.abs(yawDiff) < 0.55) {
         buggy.yaw = wrapAngle(buggy.yaw + yawDiff * dt * 1.5);
@@ -582,8 +609,8 @@ export function stepRaceSimulation(
     const boostMult =
       buggy.nitroTimer > 0 ? 1.32 : wantsBoost ? 1.18 : buggy.shieldTimer > 0 ? 1.1 : 1.0;
     const throttleCap = input.throttle > 0.05 ? Math.min(1, input.throttle) : 1;
-    const effectiveTopSpeed = buggy.stats.topSpeed * boostMult * offRoadPenalty * spinControlFactor * throttleCap;
-    const effectiveAccel = buggy.stats.acceleration * (wantsBoost || buggy.nitroTimer > 0 ? 1.45 : 1.0);
+    const effectiveTopSpeed = buggy.stats.topSpeed * boostMult * offRoadPenalty * spinControlFactor * throttleCap * (1 + 0.058 * buggy.draftStrength);
+    const effectiveAccel = buggy.stats.acceleration * (wantsBoost || buggy.nitroTimer > 0 ? 1.45 : 1 + 0.14 * buggy.draftStrength);
 
     if (input.throttle > 0.05) {
       if (buggy.speed < effectiveTopSpeed) {
@@ -604,6 +631,10 @@ export function stepRaceSimulation(
       }
     }
 
+    if (handbrake && buggy.grounded && buggy.speed > 0) {
+      buggy.speed = Math.max(0, buggy.speed - (loose ? 12 : 26) * dt);
+    }
+
     const fx = -Math.sin(buggy.yaw);
     const fz = -Math.cos(buggy.yaw);
     const forwardSpeed = buggy.vx * fx + buggy.vz * fz;
@@ -611,16 +642,31 @@ export function stepRaceSimulation(
     const paved = track.biome === 'coast' || track.biome === 'urban';
     const cornerGrip = groundInfo.onRoad ? (paved ? 11.5 : 9) : 5.2 * buggy.stats.offroadGrip;
     const longitudinalGrip = buggy.grounded ? 10 : 0.75;
-    const lateralGrip = buggy.grounded ? cornerGrip * (drifting ? 0.27 : 1) : 0.45;
+    const lateralGrip = buggy.grounded ? cornerGrip * (1 - (canSlide ? buggy.driftGrip * 0.79 : 0)) : 0.45;
     const nextForward = buggy.speed + (forwardSpeed - buggy.speed) * Math.exp(-longitudinalGrip * dt);
     const nextSide = sideSpeed * Math.exp(-lateralGrip * dt);
     buggy.vx = fx * nextForward - fz * nextSide;
     buggy.vz = fz * nextForward + fx * nextSide;
+    if (buggy.grounded && groundInfo.onRoad) {
+      const bankPush = -Math.sin(coordBefore.sample.bank) * 9.81 * dt;
+      buggy.vx += coordBefore.sample.nx * bankPush;
+      buggy.vz += coordBefore.sample.nz * bankPush;
+    }
+    const slipAngle = Math.atan2(nextSide, Math.max(1, nextForward)) * 180 / Math.PI;
+    if (drifting && Math.abs(slipAngle) >= 8 && nextForward > 9 && groundInfo.onRoad) {
+      buggy.driftAngle = slipAngle;
+      buggy.driftMeters += Math.hypot(buggy.vx, buggy.vz) * dt;
+      buggy.bestDriftMeters = Math.max(buggy.bestDriftMeters, buggy.driftMeters);
+    } else {
+      buggy.driftAngle = 0;
+      buggy.driftMeters = 0;
+    }
 
     buggy.x += buggy.vx * dt;
     buggy.z += buggy.vz * dt;
 
     const coordAfter = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
+    let wallImpact = false;
     const maxOffset = track.halfWidth + (paved ? 0.15 : 2.2);
     if (Math.abs(coordAfter.lateralOffset) > maxOffset) {
       const sign = Math.sign(coordAfter.lateralOffset);
@@ -636,6 +682,12 @@ export function stepRaceSimulation(
       const inwardCorrection = wrapAngle(coordAfter.sample.yaw - buggy.yaw);
       buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * Math.min(0.38, normalSpeed * 0.023));
       buggy.speed *= 1 - Math.min(0.45, normalSpeed * 0.014);
+      if (normalSpeed > 3.2) {
+        wallImpact = true;
+        buggy.driftGrip *= 0.3;
+        buggy.driftMeters = 0;
+        buggy.driftAngle = 0;
+      }
       if (normalSpeed > 3.2 && buggy.hitFlashTimer <= 0) {
         const intensity = Math.min(1, normalSpeed / 18);
         buggy.hitFlashTimer = 0.23;
@@ -797,6 +849,14 @@ export function stepRaceSimulation(
       }
     }
 
+    if (sim.driftAttack && buggy.isHuman) {
+      updateDriftAttack(sim.driftAttack, {
+        dt, time: sim.elapsedTime, speed: buggy.speed, angle: buggy.driftAngle,
+        progress: Math.min(buggy.s, sim.lengthMeters), finished: buggy.s >= sim.lengthMeters,
+        clean: !wallImpact && buggy.grounded && Math.abs(buggy.lateralOffset) <= track.halfWidth,
+      });
+    }
+
     // Park finishers in the runoff area.
     if (buggy.s >= sim.lengthMeters) {
       buggy.finished = true;
@@ -826,7 +886,7 @@ export function stepRaceSimulation(
         value: buggy.finishTime,
       });
 
-      if (sim.mode !== 'solo' && sim.graceTimer === null) {
+      if ((sim.mode === 'online' || sim.mode === 'splitscreen') && sim.graceTimer === null) {
         sim.graceTimer = 25;
       }
     }
@@ -928,6 +988,9 @@ export function stepRaceSimulation(
       b.vz = 0;
       b.vy = 0;
       b.isBoosting = false;
+      b.isBraking = false;
+      b.driftAngle = 0;
+      b.driftMeters = 0;
     }
   }
 }
@@ -975,12 +1038,22 @@ export function buildHudSnapshot(
     countdownValue,
     totalRacers: sim.buggies.length,
     graceRemaining: sim.graceTimer,
+    driftAttack: sim.driftAttack ? {
+      score: sim.driftAttack.score, chain: Math.floor(sim.driftAttack.chain), bestChain: sim.driftAttack.bestChain,
+      multiplier: sim.driftAttack.multiplier, noticePoints: sim.driftAttack.noticePoints,
+      notice: sim.elapsedTime <= sim.driftAttack.noticeUntil ? sim.driftAttack.notice : null,
+    } : undefined,
     players: humans.map((b) => ({
       id: b.id,
       label: b.label,
       rank: b.rank,
       distanceMeters: Math.min(sim.lengthMeters, Math.round(b.s)),
       speedKmh: Math.round(Math.abs(b.speed) * 3.6),
+      drafting: !b.finished && b.draftStrength > 0.24,
+      nearby: radarContacts(b, sim.buggies),
+      driftAngle: Math.round(Math.abs(b.driftAngle)),
+      driftMeters: Math.round(b.driftMeters),
+      bestDriftMeters: Math.round(b.bestDriftMeters),
       boostMeter: Math.round(b.boostMeter),
       heldPowerUp: b.heldPowerUp,
       nitroActive: b.nitroTimer > 0,

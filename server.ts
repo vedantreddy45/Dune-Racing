@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import { roomStartBlocker } from './src/game/roomRules.ts';
 import { isTrackId } from './src/game/tracks.ts';
 import { createRaceSimulation, stepRaceSimulation } from './src/game/physics.ts';
 import { CHASSIS_OPTIONS } from './src/game/types.ts';
@@ -113,6 +114,7 @@ function reassignSlots(room: RoomInternal): void {
   list.forEach((m, idx) => {
     m.slotIndex = idx;
     m.isHost = m.clientId === room.hostId;
+    if (m.isHost) m.ready = true;
   });
 }
 
@@ -180,6 +182,11 @@ function serializeSimState(sim: RaceSimulation) {
       lateralOffset: b.lateralOffset,
       boostMeter: b.boostMeter,
       isBoosting: b.isBoosting,
+      isBraking: b.isBraking,
+      draftStrength: b.draftStrength,
+      driftAngle: b.driftAngle,
+      driftMeters: b.driftMeters,
+      bestDriftMeters: b.bestDriftMeters,
       heldPowerUp: b.heldPowerUp,
       nitroTimer: b.nitroTimer,
       shieldTimer: b.shieldTimer,
@@ -407,7 +414,7 @@ async function bootstrap() {
             slotIndex: room.members.size,
             config: config!,
             isHost: room.hostId === clientId,
-            ready: true,
+            ready: room.hostId === clientId,
           });
         }
         reassignSlots(room);
@@ -421,15 +428,25 @@ async function bootstrap() {
       } else if (type === 'update_config') {
         if (!client.roomKey) return;
         const room = rooms.get(client.roomKey);
-        if (!room) return;
+        if (!room || room.status === 'racing') return;
         const member = room.members.get(clientId);
         if (!member) return;
+        if (!member.isHost && JSON.stringify(member.config) !== JSON.stringify(config)) member.ready = false;
         member.config = config!;
+        broadcastToRoom(room, { type: 'room:update', room: serializeRoom(room) });
+      } else if (type === 'set_ready') {
+        if (!client.roomKey || typeof msg.ready !== 'boolean') return;
+        const room = rooms.get(client.roomKey);
+        if (!room || room.status !== 'lobby') return;
+        const member = room.members.get(clientId);
+        if (!member || member.isHost || member.ready === msg.ready) return;
+        member.ready = msg.ready;
         broadcastToRoom(room, { type: 'room:update', room: serializeRoom(room) });
       } else if (type === 'update_settings') {
         if (!client.roomKey) return;
         const room = rooms.get(client.roomKey);
         if (!room || room.hostId !== clientId || room.status === 'racing') return;
+        const before = [room.trackId, room.distanceKm, room.maxOpponents, room.fillWithAi];
         if (isTrackId(msg.trackId)) {
           room.trackId = msg.trackId;
         }
@@ -442,11 +459,20 @@ async function bootstrap() {
         if (msg.fillWithAi !== undefined) {
           room.fillWithAi = Boolean(msg.fillWithAi);
         }
+        const after = [room.trackId, room.distanceKm, room.maxOpponents, room.fillWithAi];
+        if (before.some((value, index) => value !== after[index])) {
+          for (const member of room.members.values()) member.ready = member.isHost;
+        }
         broadcastToRoom(room, { type: 'room:update', room: serializeRoom(room) });
       } else if (type === 'start_race') {
         if (!client.roomKey) return;
         const room = rooms.get(client.roomKey);
         if (!room || room.hostId !== clientId || room.status === 'racing') return;
+        const blocker = roomStartBlocker(Array.from(room.members.values()), room.fillWithAi);
+        if (blocker) {
+          sendJson(ws, { type: 'room:error', message: blocker });
+          return;
+        }
         startRoomRace(room);
       } else if (type === 'return_lobby') {
         if (!client.roomKey) return;
@@ -455,6 +481,7 @@ async function bootstrap() {
         stopRoomLoop(room);
         room.status = 'lobby';
         room.sim = null;
+        for (const member of room.members.values()) member.ready = member.isHost;
         broadcastToRoom(room, { type: 'room:lobby', room: serializeRoom(room) });
       } else if (type === 'input') {
         if (!client.roomKey) return;
@@ -464,7 +491,7 @@ async function bootstrap() {
         if (!inp || typeof inp !== 'object') return;
         room.inputs.set(clientId, {
           throttle: clampAxis(inp.throttle), steer: clampAxis(inp.steer),
-          boost: inp.boost === true, useItemJustPressed: false,
+          boost: inp.boost === true, handbrake: inp.handbrake === true, useItemJustPressed: false,
         });
         room.lastInputMs.set(clientId, Date.now());
         if (inp.useItemJustPressed === true && room.sim?.countdownTimer === 0) {

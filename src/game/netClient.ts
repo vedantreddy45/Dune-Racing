@@ -27,6 +27,11 @@ export interface ServerBuggySnapshot {
   lateralOffset: number;
   boostMeter: number;
   isBoosting: boolean;
+  isBraking?: boolean;
+  draftStrength?: number;
+  driftAngle?: number;
+  driftMeters?: number;
+  bestDriftMeters?: number;
   heldPowerUp: 'nitro' | 'shockwave' | 'shield' | 'oil' | 'magnet' | null;
   nitroTimer: number;
   shieldTimer: number;
@@ -202,6 +207,10 @@ export class MultiplayerClient {
     fillWithAi: boolean;
   }): void {
     this.send({ type: 'update_settings', ...params });
+  }
+
+  public setReady(ready: boolean): void {
+    this.send({ type: 'set_ready', ready });
   }
 
   public startRace(): void {

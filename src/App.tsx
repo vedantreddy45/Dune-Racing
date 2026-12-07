@@ -4,6 +4,7 @@ import { GaragePanel } from './components/GaragePanel';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { OnlineLobbyPanel } from './components/OnlineLobbyPanel';
 import { RaceHud } from './components/RaceHud';
+import { TrialMedalBoard } from './components/TrialMedalBoard';
 import { TitleOverlay } from './components/TitleOverlay';
 import {
   addLeaderboardRecord,
@@ -12,6 +13,7 @@ import {
   resetLeaderboard,
   saveLeaderboard,
 } from './game/leaderboard';
+import { loadAiDifficulty, loadDriver, loadGraphicsQuality, loadHoodCamera, loadMuted, saveAiDifficulty, saveDriver, saveGraphicsQuality, saveHoodCamera, saveMuted } from './game/preferences';
 import { MultiplayerClient } from './game/netClient';
 import {
   BuggyConfig,
@@ -68,6 +70,9 @@ function readInitialUrlParams(): {
   if (roomParam) {
     return { mainMode: 'multiplayer', multiplayerKind: 'online', distanceKm, roomKey: roomParam };
   }
+  if (modeParam === 'timeTrial' || modeParam === 'driftAttack') {
+    return { mainMode: modeParam, multiplayerKind: 'online', distanceKm, roomKey: '' };
+  }
   if (modeParam === 'solo') {
     return { mainMode: 'solo', multiplayerKind: 'online', distanceKm, roomKey: '' };
   }
@@ -88,11 +93,16 @@ export default function App() {
   const [trackId, setTrackId] = useState<TrackId>('harbor');
   const [distanceKm, setDistanceKm] = useState<TrackDistanceKm>(initialParams.current.distanceKm);
   const [maxOpponents, setMaxOpponents] = useState<number>(3);
-  const [p1Config, setP1Config] = useState<BuggyConfig>(DEFAULT_P1);
-  const [p2Config, setP2Config] = useState<BuggyConfig>(DEFAULT_P2);
+  const [aiDifficulty, setAiDifficulty] = useState(loadAiDifficulty);
+  const [graphicsQuality, setGraphicsQuality] = useState(loadGraphicsQuality);
+  const [p1Config, setP1Config] = useState<BuggyConfig>(() => loadDriver(1, DEFAULT_P1));
+  const [p2Config, setP2Config] = useState<BuggyConfig>(() => loadDriver(2, DEFAULT_P2));
   const [garageOpen, setGarageOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [medalBoardOpen, setMedalBoardOpen] = useState(false);
+  const [muted, setMuted] = useState(loadMuted);
+  const [hoodCamera, setHoodCamera] = useState(loadHoodCamera);
+  const initialDriver = useRef(p1Config);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
   const [savedRank, setSavedRank] = useState<number | null>(null);
@@ -113,11 +123,14 @@ export default function App() {
   }
 
   const effectiveMode: PlayMode =
-    mainMode === 'solo'
-      ? 'solo'
-      : multiplayerKind === 'splitscreen'
-        ? 'splitscreen'
-        : 'online';
+    mainMode === 'multiplayer' ? multiplayerKind : mainMode;
+
+  useEffect(() => saveDriver(1, p1Config), [p1Config]);
+  useEffect(() => saveDriver(2, p2Config), [p2Config]);
+  useEffect(() => saveMuted(muted), [muted]);
+  useEffect(() => saveHoodCamera(hoodCamera), [hoodCamera]);
+  useEffect(() => saveAiDifficulty(aiDifficulty), [aiDifficulty]);
+  useEffect(() => saveGraphicsQuality(graphicsQuality), [graphicsQuality]);
 
   // Wire WebSocket listeners
   useEffect(() => {
@@ -178,7 +191,7 @@ export default function App() {
     if (initialParams.current.roomKey) {
       setConnectingRoom(true);
       client
-        .joinRoom(initialParams.current.roomKey, DEFAULT_P1)
+        .joinRoom(initialParams.current.roomKey, initialDriver.current)
         .catch((err) => {
           setConnectingRoom(false);
           setRoomError(err instanceof Error ? err.message : 'Unable to join room');
@@ -208,6 +221,7 @@ export default function App() {
     if (next === 'title') {
       recordedRunRef.current = false;
       setSavedRank(null);
+      setLeaderboardOpen(false);
       setShowPostRaceModal(false);
     }
     if (next === 'gameover') {
@@ -215,19 +229,18 @@ export default function App() {
     }
   }, []);
 
-  // Show Leaderboard automatically 2 seconds after the race stops at the finish line
+  // Give the checkered-flag banner a moment before presenting race actions.
   useEffect(() => {
     if (phase !== 'gameover') return;
     const timer = window.setTimeout(() => {
       setShowPostRaceModal(true);
-      setLeaderboardOpen(true);
-    }, 2000);
+    }, 900);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
   // Automatically save finished human time(s) to leaderboard once on gameover
   useEffect(() => {
-    if (phase !== 'gameover' || !hud || recordedRunRef.current) return;
+    if (phase !== 'gameover' || !hud || (hud.mode === 'timeTrial' || hud.mode === 'driftAttack') || recordedRunRef.current) return;
     const finishedHumans = hud.standings.filter((s) =>
       s.isHuman && s.finishTime !== null && (hud.mode !== 'online' || s.id === myClientId),
     );
@@ -339,9 +352,15 @@ export default function App() {
         trackId={trackId}
         distanceKm={distanceKm}
         maxOpponents={maxOpponents}
+        aiDifficulty={aiDifficulty}
+        graphicsQuality={graphicsQuality}
         p1Config={p1Config}
         p2Config={p2Config}
         garageOpen={garageOpen}
+        titleInputBlocked={garageOpen || leaderboardOpen || medalBoardOpen || Boolean(onlineRoom)}
+        muted={muted}
+        hoodCamera={hoodCamera}
+        onToggleCamera={() => setHoodCamera((enabled) => !enabled)}
         onSendOnlineInput={handleSendOnlineInput}
         onHudUpdate={setHud}
         onPhaseChange={handlePhaseChange}
@@ -356,6 +375,10 @@ export default function App() {
           trackId={trackId}
           distanceKm={distanceKm}
           maxOpponents={maxOpponents}
+          aiDifficulty={aiDifficulty}
+          onAiDifficultyChange={setAiDifficulty}
+          graphicsQuality={graphicsQuality}
+          onGraphicsQualityChange={setGraphicsQuality}
           joinKeyInput={joinKeyInput}
           roomError={roomError}
           connectingRoom={connectingRoom}
@@ -373,6 +396,7 @@ export default function App() {
           onJoinOnlineRoom={handleJoinOnlineRoom}
           onOpenGarage={() => setGarageOpen(true)}
           onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenMedalBoard={() => setMedalBoardOpen(true)}
         />
       )}
 
@@ -383,6 +407,7 @@ export default function App() {
           errorMsg={roomError}
           onUpdateSettings={(params) => netClientRef.current?.updateSettings(params)}
           onStartRace={() => netClientRef.current?.startRace()}
+          onSetReady={(ready) => netClientRef.current?.setReady(ready)}
           onOpenGarage={() => setGarageOpen(true)}
           onLeaveRoom={handleLeaveRoom}
         />
@@ -398,7 +423,7 @@ export default function App() {
           onUpdateP2={setP2Config}
           onClose={() => setGarageOpen(false)}
           onPrimaryAction={() => {
-            if (onlineRoom) {
+            if (effectiveMode === 'online') {
               setGarageOpen(false);
             } else {
               handleStartLocalRace();
@@ -411,6 +436,8 @@ export default function App() {
         <RaceHud
           hud={hud}
           muted={muted}
+          hoodCamera={hoodCamera}
+          onToggleCamera={() => setHoodCamera((enabled) => !enabled)}
           savedRank={savedRank}
           isOnlineHost={isOnlineHost}
           showGameOverModal={showPostRaceModal}
@@ -431,12 +458,21 @@ export default function App() {
         />
       )}
 
+      {phase === 'title' && medalBoardOpen && (
+        <TrialMedalBoard onClose={() => setMedalBoardOpen(false)} onSelect={(track, distance) => {
+          setTrackId(track);
+          setDistanceKm(distance);
+          setMedalBoardOpen(false);
+        }} />
+      )}
+
       {leaderboardOpen && (
         <LeaderboardModal
           entries={leaderboard}
           initialTrackId={trackId}
           initialDistanceKm={distanceKm}
           onReset={() => setLeaderboard(resetLeaderboard())}
+          closeLabel={phase === 'gameover' ? 'Back to Results' : 'Done'}
           onClose={() => setLeaderboardOpen(false)}
         />
       )}

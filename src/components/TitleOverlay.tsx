@@ -1,13 +1,28 @@
 import React from 'react';
-import { Globe, KeyRound, Play, SlidersHorizontal, Trophy, Users } from 'lucide-react';
+import { Flag, Globe, KeyRound, Play, SlidersHorizontal, Timer, Trophy, Users, Wind } from 'lucide-react';
+import { TrialTargets } from './TrialTargets';
+import { formatRaceTime } from '../game/leaderboard';
+import { driftTargets, loadDriftBest } from '../game/driftAttack';
+import { loadTimeTrial } from '../game/timeTrial';
 import { TRACK_LIST, TRACKS } from '../game/tracks';
 import {
+  AI_DIFFICULTIES,
+  AiDifficulty,
   DISTANCE_OPTIONS,
+  GraphicsQuality,
+  GRAPHICS_QUALITIES,
   MainMode,
   MultiplayerKind,
   TrackDistanceKm,
   TrackId,
 } from '../game/types';
+
+const EVENTS = [
+  { id: 'solo', name: 'Solo Sprint', description: 'Race against AI', Icon: Flag },
+  { id: 'timeTrial', name: 'Time Trial', description: 'Beat your ghost', Icon: Timer },
+  { id: 'driftAttack', name: 'Drift Attack', description: 'Chain clean slides', Icon: Wind },
+  { id: 'multiplayer', name: 'Multiplayer', description: 'Online or split-screen', Icon: Users },
+] as const;
 
 interface TitleOverlayProps {
   mainMode: MainMode;
@@ -15,6 +30,10 @@ interface TitleOverlayProps {
   trackId: TrackId;
   distanceKm: TrackDistanceKm;
   maxOpponents: number;
+  aiDifficulty: AiDifficulty;
+  graphicsQuality: GraphicsQuality;
+  onGraphicsQualityChange: (quality: GraphicsQuality) => void;
+  onAiDifficultyChange: (next: AiDifficulty) => void;
   joinKeyInput: string;
   roomError: string | null;
   connectingRoom: boolean;
@@ -29,6 +48,7 @@ interface TitleOverlayProps {
   onJoinOnlineRoom: (key: string) => void;
   onOpenGarage: () => void;
   onOpenLeaderboard: () => void;
+  onOpenMedalBoard: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -37,6 +57,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   trackId,
   distanceKm,
   maxOpponents,
+  aiDifficulty,
+  graphicsQuality,
+  onAiDifficultyChange,
+  onGraphicsQualityChange,
   joinKeyInput,
   roomError,
   connectingRoom,
@@ -51,43 +75,52 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onJoinOnlineRoom,
   onOpenGarage,
   onOpenLeaderboard,
+  onOpenMedalBoard,
 }) => {
   const course = TRACKS[trackId];
+  const personalBest = React.useMemo(() => mainMode === 'timeTrial'
+    ? loadTimeTrial(trackId, distanceKm)?.time : undefined, [mainMode, trackId, distanceKm]);
+  const isDriftAttack = mainMode === 'driftAttack';
+  const driftBest = React.useMemo(() => isDriftAttack ? loadDriftBest(trackId, distanceKm) : 0,
+    [isDriftAttack, trackId, distanceKm]);
+  const scores = driftTargets(trackId, distanceKm);
   const isOnlineSetup = mainMode === 'multiplayer' && multiplayerKind === 'online';
   const opponentChoices = mainMode === 'multiplayer' ? [2, 3, 4, 5] : [1, 2, 3, 4, 5];
 
   return (
     <div className="race-menu fixed inset-0 z-10 overflow-y-auto">
-      <header className="race-menu-header">
+      <header className="race-menu-header flex items-start justify-between flex-wrap gap-x-4">
         <h1>DUNE <em>RACING</em></h1>
+        <label className="mb-3 flex items-center gap-2 rounded-md border border-white/20 bg-slate-950/80 px-2.5 py-1.5 text-xs text-slate-300">
+          Graphics
+          <select value={graphicsQuality} onChange={(event) => {
+            const quality = GRAPHICS_QUALITIES.find((item) => item === event.target.value);
+            if (quality) onGraphicsQualityChange(quality);
+          }} className="rounded bg-slate-900 px-1.5 py-1 text-slate-50 capitalize cursor-pointer">
+            {GRAPHICS_QUALITIES.map((quality) => <option key={quality} value={quality}>{quality}</option>)}
+          </select>
+        </label>
       </header>
       <div className="race-menu-layout">
       <div className="race-setup pointer-events-auto">
         <div className="race-setup-panel flex flex-col gap-3">
-          {/* Solo vs Multiplayer */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#090c12] border border-white/10">
-            <button
-              type="button"
-              onClick={() => onMainModeChange('solo')}
-              className={`px-3 py-1.5 rounded-md text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                mainMode === 'solo'
-                  ? 'bg-orange-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              Solo
-            </button>
-            <button
-              type="button"
-              onClick={() => onMainModeChange('multiplayer')}
-              className={`px-3 py-1.5 rounded-md text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                mainMode === 'multiplayer'
-                  ? 'bg-orange-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white hover:bg-white/5'
-              }`}
-            >
-              Multiplayer
-            </button>
+          <div className="grid grid-cols-2 gap-1.5" aria-label="Race events">
+            {EVENTS.map(({ id, name, description, Icon }) => {
+              const selected = id === mainMode;
+              return (
+                <button type="button" key={id} aria-pressed={selected} onClick={() => onMainModeChange(id)}
+                  className={`flex min-h-12 gap-2 items-center rounded-md border px-2.5 py-1.5 text-left cursor-pointer transition-colors ${
+                    selected ? 'text-cyan-50 border-cyan-400/75 bg-cyan-950/90'
+                      : 'text-slate-200 border-white/10 bg-slate-950/70 hover:bg-slate-800'
+                  }`}>
+                  <Icon className={`size-4 shrink-0 ${selected ? 'text-cyan-300' : 'text-slate-400'}`} aria-hidden="true" />
+                  <span className="flex min-w-0 flex-col">
+                    <strong className="font-display text-xs sm:text-sm leading-tight">{name}</strong>
+                    <span className="text-[10px] text-slate-300 leading-snug">{description}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {/* Multiplayer Sub-mode + Max Opponents (2..5) */}
@@ -142,7 +175,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 </div>
               </div>
             </div>
-          ) : (
+          ) : mainMode === 'solo' ? (
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 AI Opponents
@@ -163,6 +196,47 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+          ) : null}
+
+          {!isOnlineSetup && mainMode !== 'timeTrial' && !isDriftAttack && (
+            <fieldset className="flex items-center justify-between gap-2 px-1" aria-label="AI difficulty">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">AI Difficulty</span>
+              <div className="flex gap-1">
+                {AI_DIFFICULTIES.map((level) => (
+                  <button key={level} type="button" aria-pressed={aiDifficulty === level}
+                    onClick={() => onAiDifficultyChange(level)}
+                    className={`px-2 py-1 rounded border text-xs font-bold capitalize cursor-pointer ${
+                      aiDifficulty === level ? 'bg-orange-500 border-orange-400 text-slate-950'
+                        : 'bg-[#090c12] border-white/10 text-slate-300 hover:border-white/25'
+                    }`}>
+                    {level}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
+          {mainMode === 'timeTrial' && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                <p className="text-xs text-slate-300">
+                  {personalBest == null ? 'Set a time to unlock your personal ghost.' : `Personal best ${formatRaceTime(personalBest)}`}
+                </p>
+                <button type="button" className="text-xs text-cyan-200 hover:text-white underline cursor-pointer"
+                  onClick={onOpenMedalBoard}>Medal Board</button>
+              </div>
+              <TrialTargets track={trackId} distance={distanceKm} best={personalBest ?? null} />
+            </div>
+          )}
+
+          {isDriftAttack && (
+            <div className="rounded-md border border-cyan-400/35 bg-cyan-950/35 p-2.5 text-xs text-slate-200">
+              <div className="flex justify-between gap-2">
+                <strong className="text-cyan-100">Best score {driftBest.toLocaleString()}</strong>
+                <span className="font-mono-num text-amber-200">Gold {scores.gold.toLocaleString()}</span>
+              </div>
+              <p className="mt-1">Straighten out to bank points. A hit or leaving the road drops the chain.</p>
             </div>
           )}
 
@@ -275,7 +349,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               <span>
                 {mainMode === 'multiplayer'
                   ? `Start ${distanceKm} km Split-Screen`
-                  : `Start ${distanceKm} km Solo Race`}
+                  : mainMode === 'timeTrial' ? `Start ${distanceKm} km Time Trial`
+                    : isDriftAttack ? `Start ${distanceKm} km Drift Attack` : `Start ${distanceKm} km Solo Race`}
               </span>
             </button>
           )}
@@ -310,9 +385,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       <div className="race-menu-controls">
         <p>
           {mainMode === 'multiplayer' && multiplayerKind === 'splitscreen'
-            ? 'P1: WASD Drive · Space Item · Shift Boost  ·  P2: Arrows Drive · Enter Item · / Boost  ·  Esc Pause'
-            : 'WASD or Arrows Drive · Space Item · Shift Nitro · Brake + steer to drift · Esc Pause'}
+            ? 'P1: WASD drive · X handbrake  ·  P2: Arrows drive · Right Ctrl handbrake'
+            : mainMode === 'timeTrial' || isDriftAttack ? 'WASD or arrows to drive · Shift nitro · X handbrake'
+            : 'WASD or arrows to drive · Space item · Shift nitro · X handbrake'}
         </p>
+        <p>Controller: Left stick steer · RT accelerate · LT brake · A nitro · B handbrake{mainMode !== 'timeTrial' && !isDriftAttack ? ' · X item' : ''} · Menu pause</p>
       </div>
     </div>
   );

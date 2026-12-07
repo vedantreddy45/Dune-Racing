@@ -15,6 +15,7 @@ interface LeaderboardModalProps {
   initialDistanceKm: TrackDistanceKm;
   onReset: () => void;
   onClose: () => void;
+  closeLabel?: string;
 }
 
 export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
@@ -23,6 +24,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   initialDistanceKm,
   onReset,
   onClose,
+  closeLabel = 'Done',
 }) => {
   const [selectedTrack, setSelectedTrack] = useState<TrackId>(initialTrackId);
   const [selectedDistance, setSelectedDistance] = useState<TrackDistanceKm>(initialDistanceKm);
@@ -161,7 +163,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             onClick={onClose}
             className="px-5 py-2 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-semibold text-sm cursor-pointer"
           >
-            Done
+            {closeLabel}
           </button>
         </div>
       </div>

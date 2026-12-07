@@ -11,6 +11,7 @@ export interface BuggyVisual {
   shieldMesh: THREE.Mesh;
   contactShadow: THREE.Mesh;
   bodyMaterial: THREE.MeshPhysicalMaterial;
+  tailLightMaterial: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
   dispose: () => void;
 }
@@ -518,8 +519,12 @@ export function createBuggyMesh(
     shieldMesh,
     contactShadow,
     bodyMaterial,
+    tailLightMaterial: tailLightMat,
     baseColor,
     dispose: () => {
+      root.traverse((object) => {
+        if (object instanceof THREE.InstancedMesh) object.dispose();
+      });
       geometriesToDispose.forEach((g) => g.dispose());
       materialsToDispose.forEach((m) => m.dispose());
     },
@@ -530,14 +535,16 @@ export function syncBuggyVisual(
   visual: BuggyVisual,
   state: BuggyState,
   groundY: number,
+  bank: number,
   elapsed: number,
 ): void {
   visual.root.position.set(state.x, state.y, state.z);
-  visual.root.rotation.set(0, state.yaw, 0);
+  const roadRoll = state.grounded ? bank : 0;
+  visual.root.rotation.set(0, state.yaw, roadRoll, 'YXZ');
 
   // Suspension squash & pitch/roll on chassis group
   visual.chassisGroup.position.y = 0.42 - state.suspensionCompression * 0.13;
-  visual.chassisGroup.rotation.set(state.pitch, 0, state.roll);
+  visual.chassisGroup.rotation.set(state.pitch, 0, state.roll - roadRoll);
 
   // Steering & wheel spin
   visual.frontLeftPivot.rotation.y = state.steerAngle;
@@ -557,6 +564,8 @@ export function syncBuggyVisual(
     visual.bodyMaterial.emissive.set('#000000');
     visual.bodyMaterial.emissiveIntensity = 0;
   }
+
+  visual.tailLightMaterial.emissiveIntensity = state.isBraking ? 3.4 : 0.8;
 
   // Boost flames
   const showFlame = state.isBoosting && state.speed > 5;

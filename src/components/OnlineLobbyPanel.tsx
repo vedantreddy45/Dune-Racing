@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, LogOut, Play, SlidersHorizontal, Users } from 'lucide-react';
+import { roomStartBlocker } from '../game/roomRules';
 import { TRACK_LIST } from '../game/tracks';
 import {
   DISTANCE_OPTIONS,
@@ -19,6 +20,7 @@ interface OnlineLobbyPanelProps {
     fillWithAi: boolean;
   }) => void;
   onStartRace: () => void;
+  onSetReady: (ready: boolean) => void;
   onOpenGarage: () => void;
   onLeaveRoom: () => void;
 }
@@ -29,6 +31,7 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
   errorMsg,
   onUpdateSettings,
   onStartRace,
+  onSetReady,
   onOpenGarage,
   onLeaveRoom,
 }) => {
@@ -36,6 +39,8 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
 
   const isHost = myClientId !== null && room.hostId === myClientId;
+  const myMember = room.members.find((member) => member.clientId === myClientId);
+  const blocker = roomStartBlocker(room.members, room.fillWithAi);
   const maxGridSize = 1 + room.maxOpponents;
   const aiCount = room.fillWithAi ? Math.max(0, maxGridSize - room.members.length) : 0;
 
@@ -137,7 +142,7 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
               className="text-orange-400 hover:text-orange-300 inline-flex items-center gap-1 normal-case font-semibold cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Customize My Buggy</span>
+              <span>Customize My Car</span>
             </button>
           </div>
 
@@ -161,8 +166,8 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
                       <span className="text-[11px] font-bold text-orange-400">(YOU)</span>
                     )}
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase">
-                    {m.isHost ? 'Host' : `Slot ${idx + 1}`}
+                  <span className={`text-[11px] font-semibold uppercase ${m.ready ? 'text-emerald-300' : 'text-slate-400'}`}>
+                    {m.isHost ? 'Host' : m.ready ? 'Ready' : 'Not ready'}
                   </span>
                 </div>
               );
@@ -239,7 +244,7 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
                       : 'bg-[#090c12]/80 border-white/10 text-slate-300'
                   } ${isHost ? 'cursor-pointer hover:border-white/30' : 'opacity-80 cursor-default'}`}
                 >
-                  <div className="text-xs font-bold truncate">{t.name.split(' ')[0]}</div>
+                  <div className="text-xs font-bold truncate">{t.name}</div>
                   <div className="text-[10px] text-slate-400 truncate">{t.difficulty}</div>
                 </button>
               );
@@ -308,20 +313,28 @@ export const OnlineLobbyPanel: React.FC<OnlineLobbyPanelProps> = ({
           </div>
         </div>
 
-        {/* Start CTA */}
         {isHost ? (
-          <button
-            type="button"
-            data-start="true"
-            onClick={onStartRace}
-            className="w-full py-3 px-5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-display font-bold text-lg tracking-wide flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <Play className="w-5 h-5 fill-current" />
-            <span>Start {room.distanceKm} km Online Race</span>
-          </button>
+          <div className="flex flex-col gap-2">
+            {blocker && <p className="text-xs text-slate-300" role="status">{blocker}</p>}
+            <button
+              type="button"
+              data-start="true"
+              disabled={Boolean(blocker)}
+              onClick={onStartRace}
+              className="w-full py-3 px-5 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-display font-bold text-lg tracking-wide flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default"
+            >
+              <Play className="w-5 h-5 fill-current" />
+              <span>Start {room.distanceKm} km Online Race</span>
+            </button>
+          </div>
         ) : (
-          <div className="w-full py-3 px-4 rounded-lg bg-white/6 border border-white/10 text-center text-sm font-semibold text-slate-200">
-            Waiting for host to start {room.distanceKm} km race...
+          <div className="flex flex-col gap-2">
+            {myMember?.ready && <p className="text-xs text-emerald-200" role="status">Ready. Waiting for the host to start.</p>}
+            <button type="button" disabled={room.status !== 'lobby' || !myMember}
+              onClick={() => onSetReady(!myMember?.ready)}
+              className="w-full py-3 px-4 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-sm font-bold cursor-pointer disabled:opacity-45 disabled:cursor-default">
+              {room.status !== 'lobby' ? 'Waiting for the next race' : myMember?.ready ? 'Cancel Ready' : 'Ready to Race'}
+            </button>
           </div>
         )}
       </div>

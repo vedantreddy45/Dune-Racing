@@ -1,10 +1,19 @@
+import type { DriftAttackState } from './driftAttack.ts';
+import type { RadarContact } from './racecraft.ts';
+
+export const GRAPHICS_QUALITIES = ['auto', 'performance', 'high'] as const;
+export type GraphicsQuality = typeof GRAPHICS_QUALITIES[number];
+
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type MainMode = 'solo' | 'multiplayer';
+export type MainMode = 'solo' | 'multiplayer' | 'timeTrial' | 'driftAttack';
 
 export type MultiplayerKind = 'online' | 'splitscreen';
 
-export type PlayMode = 'solo' | 'splitscreen' | 'online';
+export const AI_DIFFICULTIES = ['rookie', 'club', 'pro'] as const;
+export type AiDifficulty = typeof AI_DIFFICULTIES[number];
+
+export type PlayMode = 'solo' | 'splitscreen' | 'online' | 'timeTrial' | 'driftAttack';
 
 export type TrackDistanceKm = 2 | 3 | 5;
 
@@ -96,6 +105,7 @@ export interface ShockwavePulse {
 
 export interface PlayerControlInput {
   throttle: number; // -1..1
+  handbrake?: boolean;
   steer: number; // -1 (right)..1 (left)
   boost: boolean;
   useItemJustPressed: boolean;
@@ -127,6 +137,12 @@ export interface BuggyState {
   lateralOffset: number;
   boostMeter: number; // 0..100
   isBoosting: boolean;
+  isBraking: boolean;
+  draftStrength: number;
+  driftGrip: number;
+  driftAngle: number;
+  driftMeters: number;
+  bestDriftMeters: number;
   heldPowerUp: PowerUpType | null;
   nitroTimer: number;
   shieldTimer: number;
@@ -169,6 +185,8 @@ export interface RaceSimulation {
   lengthMeters: number;
   mode: PlayMode;
   buggies: BuggyState[];
+  aiDifficulty: AiDifficulty;
+  driftAttack: DriftAttackState | null;
   pickups: { id: number; s: number; offset: number; x: number; y: number; z: number; cooldown: number }[];
   ramps: TrackRamp[];
   boostPads: TrackBoostPad[];
@@ -191,6 +209,11 @@ export interface PlayerHudSnapshot {
   rank: number;
   distanceMeters: number;
   speedKmh: number;
+  drafting: boolean;
+  nearby: RadarContact[];
+  driftAngle: number;
+  driftMeters: number;
+  bestDriftMeters: number;
   boostMeter: number;
   heldPowerUp: PowerUpType | null;
   nitroActive: boolean;
@@ -210,6 +233,14 @@ export interface HudSnapshot {
   countdownValue: number; // 3, 2, 1, 0 (GO), -1 (active)
   totalRacers: number;
   graceRemaining: number | null;
+  driftAttack?: { score: number; chain: number; bestChain: number; multiplier: number;
+    notice: 'banked' | 'lost' | null; noticePoints: number; bestScore?: number; newBest?: boolean; saved?: boolean };
+  timeTrial?: {
+    personalBest: number | null;
+    isNewBest: boolean;
+    saved: boolean;
+    sector?: { index: number; time: number; delta: number | null; shownAt: number };
+  };
   players: PlayerHudSnapshot[];
   standings: {
     id: string;

@@ -1,17 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Flame, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, Zap } from 'lucide-react';
+import { Camera, CornerUpLeft, CornerUpRight, ChevronLeft, ChevronRight, Flame, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, Zap } from 'lucide-react';
+import { MEDAL_TEXT, TrialTargets } from './TrialTargets';
+import { nextTrialMedal, trialMedal, trialTargets } from '../game/timeTrial';
+import { RaceRadar } from './RaceRadar';
+import { driftMedal, driftTargets } from '../game/driftAttack';
+import { CourseMap } from './CourseMap';
 import { formatRaceTime } from '../game/leaderboard';
-import { TRACKS } from '../game/tracks';
+import { getUpcomingCorner, TRACKS } from '../game/tracks';
 import {
   HudSnapshot,
   POWERUP_INFO,
   PlayerHudSnapshot,
+  TrackId,
 } from '../game/types';
 import { PowerUpIconSvg } from './SvgIcons';
 
 interface RaceHudProps {
   hud: HudSnapshot;
   muted: boolean;
+  hoodCamera: boolean;
+  onToggleCamera: () => void;
   savedRank: number | null;
   isOnlineHost?: boolean;
   showGameOverModal?: boolean;
@@ -19,6 +27,7 @@ interface RaceHudProps {
     throttle?: number;
     steer?: number;
     boost?: boolean;
+    handbrake?: boolean;
     triggerItem?: boolean;
   }) => void;
   onPause: () => void;
@@ -41,9 +50,12 @@ const PlayerViewportHud: React.FC<{
   player: PlayerHudSnapshot;
   totalRacers: number;
   lengthMeters: number;
+  trackId: TrackId;
+  showCorner: boolean;
   playerIndex: number;
   isSplit: boolean;
-}> = ({ player, totalRacers, lengthMeters, playerIndex, isSplit }) => {
+  eventLabel?: string;
+}> = ({ player, totalRacers, lengthMeters, trackId, showCorner, playerIndex, isSplit, eventLabel }) => {
   const accentBorder = playerIndex === 0 ? 'border-orange-400/70' : 'border-sky-400/70';
   const accentText = playerIndex === 0 ? 'text-orange-400' : 'text-sky-400';
   const accentBar = playerIndex === 0 ? 'bg-orange-500' : 'bg-sky-400';
@@ -51,6 +63,8 @@ const PlayerViewportHud: React.FC<{
   const boostKey = playerIndex === 0 ? 'SHIFT' : '/';
   const progressPct = Math.min(100, (player.distanceMeters / Math.max(1, lengthMeters)) * 100);
   const itemMeta = player.heldPowerUp ? POWERUP_INFO[player.heldPowerUp] : null;
+  const corner = showCorner && !player.finished ? getUpcomingCorner(trackId, player.distanceMeters, lengthMeters) : null;
+  const shouldBrake = corner && player.speedKmh > corner.speedKmh + 8 && corner.distance <= 100;
 
   return (
     <div className="relative w-full h-full flex flex-col justify-between p-3.5 md:p-5">
@@ -59,8 +73,8 @@ const PlayerViewportHud: React.FC<{
         <div className={`hud-panel rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-2 border-l-0 ${accentBorder} flex flex-col gap-1 min-w-[132px] sm:min-w-[180px]`}>
           <div className="flex items-baseline justify-between gap-2 sm:gap-3">
             <span className={`font-display font-bold text-xl sm:text-2xl leading-none ${accentText}`}>
-              {ordinal(player.rank)}
-              <span className="text-[11px] sm:text-xs font-semibold text-slate-400 ml-1">/{totalRacers}</span>
+              {eventLabel ? eventLabel : <>{ordinal(player.rank)}
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-400 ml-1">/{totalRacers}</span></>}
             </span>
             <span className="hidden sm:inline text-xs font-bold text-slate-200 tracking-wide">
               {player.label}
@@ -90,9 +104,19 @@ const PlayerViewportHud: React.FC<{
         )}
       </div>
 
+      {corner && (
+        <div className="absolute inset-x-0 top-[70px] flex justify-center pointer-events-none">
+          <div className={`hud-panel flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-mono-num ${shouldBrake ? 'text-amber-200 border-amber-400/75' : 'text-cyan-100'}`}>
+            {corner.right ? <CornerUpRight className="size-4" aria-label="Right turn" /> : <CornerUpLeft className="size-4" aria-label="Left turn" />}
+            <span>{corner.distance} m</span>
+            {shouldBrake && <strong className="text-[10px] tracking-wide">BRAKE · {corner.speedKmh} KM/H</strong>}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Clusters: Left Power-Up Socket & Right Speed + Boost */}
       <div className="flex items-end justify-between gap-4">
-        <div className="hud-panel rounded-lg px-3 py-2 flex items-center gap-2.5">
+        {eventLabel ? <div /> : <div className="hud-panel rounded-lg px-3 py-2 flex items-center gap-2.5">
           <div className="w-10 h-10 rounded-md bg-[#090c12] border border-white/15 flex items-center justify-center shrink-0">
             <PowerUpIconSvg type={player.heldPowerUp} className="w-7 h-7" />
           </div>
@@ -104,7 +128,7 @@ const PlayerViewportHud: React.FC<{
               {itemMeta ? `${itemMeta.shortDesc} · [${itemKey}]` : 'Hit crystal pods'}
             </span>
           </div>
-        </div>
+        </div>}
 
         <div className="flex items-center gap-2">
           {player.nitroActive && (
@@ -124,7 +148,14 @@ const PlayerViewportHud: React.FC<{
           )}
         </div>
 
+        {showCorner && player.nearby.length > 0 && (
+          <div className="absolute bottom-28 right-3.5 md:right-5 pointer-events-none"><RaceRadar contacts={player.nearby} /></div>
+        )}
         <div className="hud-panel race-speedometer flex flex-col items-end gap-1">
+          {player.drafting && <span className="text-[10px] font-bold tracking-wider text-cyan-200">SLIPSTREAM</span>}
+          {player.driftMeters >= 1 && (
+            <span className="text-xs font-mono-num font-bold text-cyan-200">DRIFT {player.driftMeters}m · {player.driftAngle}°</span>
+          )}
           <div className="flex items-baseline gap-1.5">
             <span className="font-display font-bold leading-none text-white font-mono-num race-speed-value">
               {player.speedKmh}
@@ -151,6 +182,8 @@ const PlayerViewportHud: React.FC<{
 export const RaceHud: React.FC<RaceHudProps> = ({
   hud,
   muted,
+  hoodCamera,
+  onToggleCamera,
   savedRank,
   isOnlineHost = false,
   showGameOverModal = true,
@@ -165,6 +198,18 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 }) => {
   const isSplit = hud.mode === 'splitscreen' && hud.players.length >= 2;
   const isOnline = hud.mode === 'online';
+  const isTimeTrial = hud.mode === 'timeTrial';
+  const isDriftAttack = hud.mode === 'driftAttack';
+  const eventLabel = isTimeTrial ? 'TIME TRIAL' : isDriftAttack ? 'DRIFT ATTACK' : undefined;
+  const attack = hud.driftAttack;
+  const attackTargets = driftTargets(hud.trackId, hud.distanceKm);
+  const attackMedal = attack ? driftMedal(attack.score, attackTargets) : null;
+  const targets = trialTargets(hud.trackId, hud.distanceKm);
+  const finishTime = hud.players[0]?.finishTime ?? null;
+  const medal = isTimeTrial ? trialMedal(finishTime, targets) : null;
+  const nextMedal = nextTrialMedal(medal);
+  const sector = hud.timeTrial?.sector;
+  const showSector = sector && hud.elapsedTime - sector.shownAt < 4;
   const track = TRACKS[hud.trackId];
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
@@ -173,7 +218,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     setIsTouchDevice(Boolean(coarse));
   }, []);
 
-  const touchPointers = useRef(new Map<number, { throttle?: number; steer?: number; boost?: boolean }>());
+  const touchPointers = useRef(new Map<number, { throttle?: number; steer?: number; boost?: boolean; handbrake?: boolean }>());
   useEffect(() => {
     touchPointers.current.clear();
   }, [hud.phase]);
@@ -183,12 +228,13 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     const boost = active.some((control) => control.boost);
     onTouchInput?.({
       boost,
+      handbrake: active.some((control) => control.handbrake),
       throttle: active.find((control) => control.throttle !== undefined)?.throttle ?? (boost ? 1 : 0),
       steer: active.find((control) => control.steer !== undefined)?.steer ?? 0,
     });
   }
 
-  function holdTouch(control: { throttle?: number; steer?: number; boost?: boolean }) {
+  function holdTouch(control: { throttle?: number; steer?: number; boost?: boolean; handbrake?: boolean }) {
     return {
       onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -209,7 +255,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <PlayerViewportHud
               player={hud.players[0]}
               totalRacers={hud.totalRacers}
-              lengthMeters={hud.lengthMeters}
+              lengthMeters={hud.lengthMeters} trackId={hud.trackId} showCorner={hud.phase === 'playing' && hud.countdownValue < 0}
               playerIndex={0}
               isSplit
             />
@@ -219,7 +265,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <PlayerViewportHud
               player={hud.players[1]}
               totalRacers={hud.totalRacers}
-              lengthMeters={hud.lengthMeters}
+              lengthMeters={hud.lengthMeters} trackId={hud.trackId} showCorner={hud.phase === 'playing' && hud.countdownValue < 0}
               playerIndex={1}
               isSplit
             />
@@ -230,9 +276,10 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           <PlayerViewportHud
             player={hud.players[0]}
             totalRacers={hud.totalRacers}
-            lengthMeters={hud.lengthMeters}
+            lengthMeters={hud.lengthMeters} trackId={hud.trackId} showCorner={hud.phase === 'playing' && hud.countdownValue < 0}
             playerIndex={0}
             isSplit={false}
+            eventLabel={eventLabel}
           />
         )
       )}
@@ -264,6 +311,13 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
         </button>
 
+        <button type="button" tabIndex={-1} onClick={onToggleCamera}
+          aria-label={hoodCamera ? 'Switch to chase camera' : 'Switch to hood camera'}
+          title="Switch camera (C)"
+          className="hud-panel w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center text-slate-200 hover:text-white hover:border-white/30 cursor-pointer">
+          <Camera className="w-4 h-4" />
+        </button>
+
         {!isOnline && (
           <button
             type="button"
@@ -292,6 +346,47 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           <Pause className="w-4 h-4" />
         </button>
       </div>
+
+      {hud.phase === 'playing' && !isSplit && (
+        <div className="fixed top-16 right-3.5 md:right-5 z-[1]">
+          <CourseMap hud={hud} />
+          {hud.timeTrial?.personalBest != null && (
+            <div className="hud-panel mt-1 px-2 py-1 rounded text-[10px] text-cyan-200 text-center">
+              PB {formatRaceTime(hud.timeTrial.personalBest)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {hud.phase === 'playing' && attack && (
+        <div className="fixed top-[5.65rem] left-3.5 md:left-5 pointer-events-none">
+          <div className="hud-panel rounded-lg border-cyan-400/50 px-3 py-2 min-w-[121px]">
+            <span className="block text-[10px] font-bold tracking-wider uppercase text-slate-300">Banked score</span>
+            <strong className="font-mono-num text-2xl font-bold text-white">{attack.score.toLocaleString()}</strong>
+            <p className="text-[10px] text-slate-300">Gold {attackTargets.gold.toLocaleString()}</p>
+            {attack.chain > 0 ? (
+              <p className="mt-1 text-xs font-mono-num font-bold text-cyan-200">+{attack.chain.toLocaleString()} · ×{attack.multiplier.toFixed(1)}</p>
+            ) : attack.notice && (
+              <p className={`mt-1 text-xs font-mono-num ${attack.notice === 'lost' ? 'text-orange-300' : 'text-emerald-300'}`}>
+                {attack.notice === 'lost' ? 'Chain lost' : `+${attack.noticePoints.toLocaleString()} banked`}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hud.phase === 'playing' && showSector && (
+        <div className="fixed top-24 left-3.5 sm:left-5" role="status">
+          <div className="hud-panel rounded-lg px-3 py-1.5 text-xs font-mono-num">
+            Sector {sector.index} · {formatRaceTime(sector.time)}
+            {sector.delta != null && (
+              <span className={sector.delta > 0 ? 'ml-2 text-orange-300' : 'ml-2 text-emerald-300'}>
+                {sector.delta > 0 ? '+' : sector.delta < 0 ? '−' : '±'}{Math.abs(sector.delta).toFixed(2)}s
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Countdown Banner (3 - 2 - 1 - GO!) */}
       {hud.phase === 'playing' && hud.countdownValue >= 0 && (
@@ -381,15 +476,15 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             </button>
           </div>
 
-          <div className="flex items-end gap-1.5 pointer-events-auto">
-            <button
+          <div className="relative flex items-end gap-1.5 pointer-events-auto">
+            {!eventLabel && <button
               type="button"
               aria-label="Use Item"
               onPointerDown={() => onTouchInput({ triggerItem: true })}
               className="hud-panel w-10 h-11 rounded-xl flex items-center justify-center text-sky-400 active:bg-sky-500 active:text-slate-950 touch-none"
             >
               <Zap className="w-4 h-4" />
-            </button>
+            </button>}
             <button
               type="button"
               aria-label="Boost"
@@ -406,6 +501,10 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             >
               BRK
             </button>
+            <button type="button" aria-label="Handbrake" {...holdTouch({ handbrake: true })}
+              className="hud-panel absolute right-0 bottom-13 px-2 h-10 rounded-xl font-display font-bold text-[10px] text-cyan-100 active:bg-cyan-400 active:text-slate-950 touch-none">
+              DRIFT
+            </button>
             <button
               type="button"
               aria-label="Gas"
@@ -418,7 +517,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         </div>
       )}
 
-      {/* 2-Second Post-Finish Banner while cars rest cleanly on the finish line */}
+      {/* Brief checkered-flag banner before the results dialog. */}
       {hud.phase === 'gameover' && !showGameOverModal && (
         <div className="fixed inset-x-0 top-16 flex justify-center p-4 pointer-events-none">
           <div className="hud-panel rounded-xl px-6 py-3 text-center border-orange-400/60">
@@ -426,7 +525,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               CHECKERED FLAG · {hud.distanceKm} KM FINISHED
             </div>
             <div className="text-xs md:text-sm text-slate-200 mt-0.5">
-              Winner: <span className="font-bold text-white">{hud.standings[0]?.label ?? 'Driver'}</span>
+              {isDriftAttack ? `${attack?.score.toLocaleString() ?? '0'} points` : isTimeTrial ? 'Time Trial' : <>Winner: <span className="font-bold text-white">{hud.standings[0]?.label ?? 'Driver'}</span></>}
               {' · '}
               <span className="font-mono-num text-amber-300">
                 {formatRaceTime(hud.standings[0]?.finishTime ?? hud.elapsedTime)}
@@ -437,7 +536,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         </div>
       )}
 
-      {/* Victory / Finish Modal (shown after 2s post-finish delay) */}
+      {/* Results actions */}
       {hud.phase === 'gameover' && showGameOverModal && (
         <div className="fixed inset-0 bg-black/68 flex items-center justify-center p-4 pointer-events-auto">
           <div
@@ -449,10 +548,10 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-display font-bold text-2xl text-white">
-                  {hud.distanceKm} km Checkered Flag
+                  {hud.distanceKm} km {isDriftAttack ? 'Drift Attack' : isTimeTrial ? 'Time Trial' : 'Checkered Flag'}
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  {track.name} · Winner: {hud.standings[0]?.label ?? 'Driver'}
+                  {track.name}{!eventLabel && ` · Winner: ${hud.standings[0]?.label ?? 'Driver'}`}
                 </p>
               </div>
               {savedRank !== null && (
@@ -465,7 +564,53 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               )}
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-[#090c12]/80 overflow-hidden max-h-[42vh] overflow-y-auto">
+            {hud.players.some((player) => player.bestDriftMeters >= 5) && (
+              <div className="text-xs text-cyan-200 font-mono-num">
+                Best drift · {Math.max(...hud.players.map((player) => player.bestDriftMeters))} m
+              </div>
+            )}
+
+            {isDriftAttack && attack ? (
+              <div className="rounded-lg border border-cyan-400/30 bg-[#090c12]/80 p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <strong className="text-3xl font-mono-num text-white">{attack.score.toLocaleString()} pts</strong>
+                  {attackMedal && <strong className={`uppercase tracking-widest ${MEDAL_TEXT[attackMedal]}`}>{attackMedal} medal</strong>}
+                </div>
+                <div className="mt-2 text-sm text-slate-300">Best chain {attack.bestChain.toLocaleString()} pts</div>
+                <p className="mt-1 text-xs text-cyan-200">
+                  {attack.newBest ? (attack.saved ? 'New personal best saved' : 'New personal best · Storage unavailable')
+                    : `Personal best ${(attack.bestScore ?? 0).toLocaleString()} pts`}
+                </p>
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-white/10 pt-3 text-xs font-mono-num">
+                  {(['bronze', 'silver', 'gold'] as const).map((tier) => (
+                    <span key={tier} className={MEDAL_TEXT[tier]}>{tier.toUpperCase()} {attackTargets[tier].toLocaleString()}</span>
+                  ))}
+                </div>
+              </div>
+            ) : isTimeTrial ? (
+              <div className="rounded-lg border border-cyan-400/30 bg-[#090c12]/80 p-4">
+                <div className="flex flex-wrap justify-between gap-1 items-baseline">
+                  <div className="font-mono-num text-3xl font-bold text-white">{formatRaceTime(finishTime ?? hud.elapsedTime)}</div>
+                  {medal && <strong className={`uppercase tracking-widest ${MEDAL_TEXT[medal]}`}>{medal} medal</strong>}
+                </div>
+                {hud.timeTrial?.isNewBest ? (
+                  <p className="mt-2 text-sm text-cyan-200">
+                    {hud.timeTrial.saved ? 'New personal best · Ghost saved' : 'New personal best · Storage unavailable'}
+                  </p>
+                ) : hud.timeTrial?.personalBest != null && (
+                  <p className="mt-2 text-sm text-cyan-200">Personal best {formatRaceTime(hud.timeTrial.personalBest)}</p>
+                )}
+                {nextMedal && finishTime !== null && (
+                  <p className="mt-2 text-xs text-slate-300">
+                    {(finishTime - targets[nextMedal]).toFixed(2)}s to {nextMedal}
+                  </p>
+                )}
+                <div className="mt-3">
+                  <TrialTargets track={hud.trackId} distance={hud.distanceKm}
+                    best={hud.timeTrial?.personalBest ?? finishTime} />
+                </div>
+              </div>
+            ) : <div className="rounded-lg border border-white/10 bg-[#090c12]/80 overflow-hidden max-h-[42vh] overflow-y-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-slate-400">
@@ -505,9 +650,9 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </div>}
 
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className={`grid ${eventLabel || (isOnline && !isOnlineHost) ? 'grid-cols-2' : 'grid-cols-3'} gap-2 pt-1`}>
               {isOnline ? (
                 isOnlineHost && onReturnLobby ? (
                   <button
@@ -517,15 +662,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                   >
                     Room Lobby
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onExitToTitle}
-                    className="col-span-1 py-2.5 px-3 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
-                  >
-                    Leave Room
-                  </button>
-                )
+                ) : null
               ) : (
                 <button
                   type="button"
@@ -536,20 +673,22 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                   Race Again
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onOpenLeaderboard}
-                className="col-span-1 py-2.5 px-3 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Trophy className="w-4 h-4 text-amber-400" />
-                <span>Leaderboard</span>
-              </button>
+              {!eventLabel && (
+                <button
+                  type="button"
+                  onClick={onOpenLeaderboard}
+                  className="col-span-1 py-2.5 px-3 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-slate-100 text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Trophy className="w-4 h-4 text-amber-400" />
+                  <span>Leaderboard</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitToTitle}
                 className="col-span-1 py-2.5 px-3 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 text-sm font-medium cursor-pointer"
               >
-                Title Screen
+                Done
               </button>
             </div>
           </div>

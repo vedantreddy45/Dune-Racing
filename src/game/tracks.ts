@@ -109,6 +109,10 @@ export const TRACK_LIST: TrackDefinition[] = [
   TRACKS.riviera,
 ];
 
+export function routeRecordKey(track: TrackId): string {
+  return track === 'harbor' ? 'harbor-r2' : track;
+}
+
 export function isTrackId(value: unknown): value is TrackId {
   return typeof value === 'string' && Object.hasOwn(TRACKS, value);
 }
@@ -183,7 +187,7 @@ const TRACK_CURVES: Record<
       { amp: 44, freq: 0.0068, phase: 0.7 },
       { amp: 17, freq: 0.016, phase: 1.2 },
     ],
-    yHarmonics: [{ amp: 1.8, freq: 0.006, phase: 0.4 }],
+    yHarmonics: [],
     zCompression: 0.95,
   },
   riviera: {
@@ -283,7 +287,11 @@ export function sampleTrackAt(
   const nz = htx;
   const yaw = Math.atan2(-htx, -htz);
   const curvature = -dzds * d2xds2 / Math.hypot(dxds, dzds) ** 3;
-  const bank = -Math.tanh(curvature * 27) * 0.32 * env;
+  const turnForce = Math.abs(curvature);
+  const banking = Math.min(1, Math.max(0, (turnForce - 0.012) / 0.013));
+  const bank = trackId === 'harbor'
+    ? -Math.sign(curvature) * 0.138 * banking * banking * (3 - 2 * banking) * env
+    : -Math.tanh(curvature * 27) * 0.32 * env;
 
   return { s, x, y, z, tx, ty, tz, nx, nz, yaw, bank, curvature };
 }
@@ -360,7 +368,8 @@ export function getTrackRamps(
   const ramps: TrackRamp[] = [];
   const offsetChoices = [0, -3.8, 3.8, -2.5, 2.5];
   let idx = 0;
-  const spacing = { redrock: 310, pinecrest: 260, saltflats: 415, harbor: 485, riviera: 565 }[trackId];
+  if (trackId === 'harbor') return [];
+  const spacing = { redrock: 310, pinecrest: 260, saltflats: 415, riviera: 565 }[trackId];
   for (let s = 210; s < lengthMeters - 180; s += spacing) {
     const offset = offsetChoices[(idx + seed) % offsetChoices.length];
     ramps.push({
@@ -368,7 +377,7 @@ export function getTrackRamps(
       offset,
       width: 5.4,
       length: 11,
-      height: trackId === 'harbor' || trackId === 'riviera' ? 1.6 : trackId === 'pinecrest' ? 1.85 : 2.1,
+      height: trackId === 'riviera' ? 1.6 : trackId === 'pinecrest' ? 1.85 : 2.1,
     });
     idx++;
   }

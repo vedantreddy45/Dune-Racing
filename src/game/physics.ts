@@ -1,3 +1,4 @@
+import { harborVehicleContact } from './harborPhysics.ts';
 import { createDriftAttack, updateDriftAttack } from './driftAttack.ts';
 import { draftTarget, radarContacts } from './racecraft.ts';
 import {
@@ -509,6 +510,7 @@ export function stepRaceSimulation(
   }
 
   const track = TRACKS[sim.trackId];
+  const harbor = sim.trackId === 'harbor';
   const draftWakes = sim.buggies.length > 1 ? sim.buggies.map((car) => draftTarget(car, sim.buggies)) : [];
 
   for (const [index, buggy] of sim.buggies.entries()) {
@@ -557,9 +559,11 @@ export function stepRaceSimulation(
     const handbrake = input.handbrake === true;
     buggy.isBraking = buggy.grounded && (input.throttle < -0.05 || handbrake) && buggy.speed > 0.5;
     const steerMagnitude = Math.abs(input.steer);
-    const brakeAndTurn = input.throttle < -0.05 && steerMagnitude > 0.38;
-    const canSlide = buggy.grounded && buggy.speed > 15 && buggy.spinOutTimer <= 0;
-    const loose = canSlide && ((handbrake && (steerMagnitude > 0.12 || buggy.driftGrip > 0.25)) || brakeAndTurn);
+    const brakeAndTurn = harbor
+      ? input.throttle < -0.68 && steerMagnitude > 0.72
+      : input.throttle < -0.05 && steerMagnitude > 0.38;
+    const canSlide = buggy.grounded && buggy.speed > (harbor ? 20 : 15) && buggy.spinOutTimer <= 0;
+    const loose = canSlide && ((handbrake && (steerMagnitude > (harbor ? 0.56 : 0.12) || buggy.driftGrip > 0.25)) || brakeAndTurn);
     const targetDriftGrip = loose ? (handbrake ? 1 : 0.86) : 0;
     const recovery = input.throttle > 0.1 ? 3.8 : 7.0;
     buggy.driftGrip += (targetDriftGrip - buggy.driftGrip) * (1 - Math.exp(-(loose ? 12 : recovery) * dt));
@@ -579,7 +583,8 @@ export function stepRaceSimulation(
     const spinControlFactor = buggy.spinOutTimer > 0 ? 0.35 : 1.0;
     const speedRatio = Math.min(1, Math.abs(buggy.speed) / 14);
     const reverseSign = buggy.speed < -0.5 ? -1 : 1;
-    const targetSteerAngle = input.steer * 0.45;
+    const steer = harbor && !drifting ? input.steer * (0.62 + 0.38 * steerMagnitude) : input.steer;
+    const targetSteerAngle = steer * 0.45;
     buggy.steerAngle += (targetSteerAngle - buggy.steerAngle) * Math.min(1, dt * 14);
 
     if (buggy.spinOutTimer > 0) {
@@ -640,7 +645,7 @@ export function stepRaceSimulation(
     const forwardSpeed = buggy.vx * fx + buggy.vz * fz;
     const sideSpeed = -buggy.vx * fz + buggy.vz * fx;
     const paved = track.biome === 'coast' || track.biome === 'urban';
-    const cornerGrip = groundInfo.onRoad ? (paved ? 11.5 : 9) : 5.2 * buggy.stats.offroadGrip;
+    const cornerGrip = groundInfo.onRoad ? (harbor ? 15.2 : paved ? 11.5 : 9) : 5.2 * buggy.stats.offroadGrip;
     const longitudinalGrip = buggy.grounded ? 10 : 0.75;
     const lateralGrip = buggy.grounded ? cornerGrip * (1 - (canSlide ? buggy.driftGrip * 0.79 : 0)) : 0.45;
     const nextForward = buggy.speed + (forwardSpeed - buggy.speed) * Math.exp(-longitudinalGrip * dt);
@@ -653,7 +658,7 @@ export function stepRaceSimulation(
       buggy.vz += coordBefore.sample.nz * bankPush;
     }
     const slipAngle = Math.atan2(nextSide, Math.max(1, nextForward)) * 180 / Math.PI;
-    if (drifting && Math.abs(slipAngle) >= 8 && nextForward > 9 && groundInfo.onRoad) {
+    if (drifting && Math.abs(slipAngle) >= (harbor ? 11 : 8) && nextForward > 9 && groundInfo.onRoad) {
       buggy.driftAngle = slipAngle;
       buggy.driftMeters += Math.hypot(buggy.vx, buggy.vz) * dt;
       buggy.bestDriftMeters = Math.max(buggy.bestDriftMeters, buggy.driftMeters);
@@ -667,7 +672,9 @@ export function stepRaceSimulation(
 
     const coordAfter = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
     let wallImpact = false;
-    const maxOffset = track.halfWidth + (paved ? 0.15 : 2.2);
+    const headingError = wrapAngle(buggy.yaw - coordAfter.sample.yaw);
+    const maxOffset = harbor ? track.halfWidth + 0.95 - Math.hypot(Math.cos(headingError), 1.96 * Math.sin(headingError))
+      : track.halfWidth + (paved ? 0.15 : 2.2);
     if (Math.abs(coordAfter.lateralOffset) > maxOffset) {
       const sign = Math.sign(coordAfter.lateralOffset);
       const clampedOffset = sign * maxOffset;
@@ -677,10 +684,16 @@ export function stepRaceSimulation(
       const nx = sign * coordAfter.sample.nx;
       const nz = sign * coordAfter.sample.nz;
       const normalSpeed = Math.max(0, buggy.vx * nx + buggy.vz * nz);
-      buggy.vx -= normalSpeed * 1.17 * nx;
-      buggy.vz -= normalSpeed * 1.17 * nz;
+      const restitution = harbor ? 1.04 : 1.17;
+      buggy.vx -= normalSpeed * restitution * nx;
+      buggy.vz -= normalSpeed * restitution * nz;
+      if (harbor) {
+        const scrape = 1 - Math.min(0.11, normalSpeed * 0.004);
+        buggy.vx *= scrape;
+        buggy.vz *= scrape;
+      }
       const inwardCorrection = wrapAngle(coordAfter.sample.yaw - buggy.yaw);
-      buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * Math.min(0.38, normalSpeed * 0.023));
+      buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * (harbor ? Math.min(0.15, normalSpeed * 0.008) : Math.min(0.38, normalSpeed * 0.023)));
       buggy.speed *= 1 - Math.min(0.45, normalSpeed * 0.014);
       if (normalSpeed > 3.2) {
         wallImpact = true;
@@ -902,14 +915,16 @@ export function stepRaceSimulation(
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const dist = Math.hypot(dx, dz);
-      if (dist < 4.3) {
-        const nx = dist > 0.001 ? dx / dist : 1;
-        const nz = dist > 0.001 ? dz / dist : 0;
+      if (dist < (harbor ? 4.65 : 4.3)) {
+        const contact = harbor ? harborVehicleContact(a, b) : null;
+        if (harbor && !contact) continue;
+        const nx = contact?.nx ?? (dist > 0.001 ? dx / dist : 1);
+        const nz = contact?.nz ?? (dist > 0.001 ? dz / dist : 0);
         const reach = (car: BuggyState) => {
           const alignment = Math.sin(car.yaw) * nx + Math.cos(car.yaw) * nz;
           return Math.sqrt(1.1 ** 2 + (2.02 ** 2 - 1.1 ** 2) * alignment ** 2);
         };
-        const overlap = reach(a) + reach(b) - dist;
+        const overlap = contact?.overlap ?? (reach(a) + reach(b) - dist);
         if (overlap <= 0) continue;
         const totalMass = a.stats.mass + b.stats.mass;
         const aShare = b.stats.mass / totalMass;
@@ -924,20 +939,27 @@ export function stepRaceSimulation(
         const relVz = b.vz - a.vz;
         const relNormal = relVx * nx + relVz * nz;
         if (relNormal < 0) {
-          const impulse = -relNormal * 1.14;
+          const impulse = -relNormal * (harbor ? 1.06 : 1.14);
           a.vx -= nx * impulse * aShare;
           a.vz -= nz * impulse * aShare;
           b.vx += nx * impulse * bShare;
           b.vz += nz * impulse * bShare;
+          if (harbor) {
+            const tangent = Math.max(-impulse * 0.18, Math.min(impulse * 0.18, relVx * -nz + relVz * nx));
+            a.vx -= nz * tangent * aShare;
+            a.vz += nx * tangent * aShare;
+            b.vx += nz * tangent * bShare;
+            b.vz -= nx * tangent * bShare;
+          }
 
           if (relNormal < -5 && a.hitFlashTimer === 0 && b.hitFlashTimer === 0) {
             const severity = Math.min(1, -relNormal / 25);
             for (const car of [a, b]) {
               const projectedSpeed = -car.vx * Math.sin(car.yaw) - car.vz * Math.cos(car.yaw);
-              car.speed += (projectedSpeed - car.speed) * (0.35 + severity * 0.4);
+              car.speed += (projectedSpeed - car.speed) * (harbor ? (0.55 + severity * 0.32) : (0.35 + severity * 0.4));
               car.hitFlashTimer = 0.24;
               car.suspensionCompression = Math.max(car.suspensionCompression, severity * 0.6);
-              if (car.shieldTimer <= 0 && severity > 0.72) {
+              if (!harbor && car.shieldTimer <= 0 && severity > 0.72) {
                 car.yaw = wrapAngle(car.yaw + Math.max(-0.24, Math.min(0.24,
                   (car.vx * Math.cos(car.yaw) - car.vz * Math.sin(car.yaw)) * 0.015)));
               }
@@ -953,9 +975,9 @@ export function stepRaceSimulation(
               buggyId: a.id,
               humanIndex: a.humanIndex,
               intensity: severity,
-              x: (a.x + b.x) * 0.5,
-              y: (a.y + b.y) * 0.5,
-              z: (a.z + b.z) * 0.5,
+              x: contact?.x ?? (a.x + b.x) * 0.5,
+              y: contact?.y ?? (a.y + b.y) * 0.5,
+              z: contact?.z ?? (a.z + b.z) * 0.5,
             });
           }
         }

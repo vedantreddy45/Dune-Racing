@@ -9,7 +9,7 @@ import {
   createRaceSimulation,
   stepRaceSimulation,
 } from '../game/physics';
-import { groundHeightAt, TRACKS } from '../game/tracks';
+import { groundHeightAt, TRACKS, trackToWorld } from '../game/tracks';
 import {
   AiDifficulty,
   BuggyConfig,
@@ -223,9 +223,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
     applyGraphics();
     const headlights = [0, 1].map(() => {
-      const light = new THREE.SpotLight('#e3f3ff', 155, 52, Math.PI / 5, 0.75, 2);
+      const light = new THREE.SpotLight('#d3eaff', 235, 60, Math.PI / 6, 0.65, 2);
       light.visible = false;
       scene.add(light, light.target);
+      return light;
+    });
+
+    const dockLights = [0, 1].map(() => {
+      const light = new THREE.PointLight('#ffc58a', 68, 24, 2);
+      light.visible = false;
+      scene.add(light);
       return light;
     });
 
@@ -330,7 +337,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const night = track.biome === 'urban';
         sunLight.intensity = night ? 0.68 : 1.85;
         hemiLight.intensity = night ? 0.47 : 0.72;
-        scene.environmentIntensity = night ? 0.64 : 1;
+        scene.environmentIntensity = night ? 0.76 : 1;
 
         if (trackHandle) {
           scene.remove(trackHandle.group);
@@ -343,7 +350,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       for (const b of targetSim.buggies) {
-        const bv = createBuggyMesh(b.config, trackHandle.contactShadowMap);
+        const bv = createBuggyMesh(b.config, trackHandle.contactShadowMap, targetSim.trackId === 'harbor');
         scene.add(bv.root);
         buggyVisuals.push(bv);
       }
@@ -937,7 +944,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const sin = Math.sin(car.yaw);
         const cos = Math.cos(car.yaw);
         const slip = Math.abs(car.vx * cos - car.vz * sin);
-        const slide = slip > 3.2;
+        const slide = sim.trackId === 'harbor' ? Math.abs(car.driftAngle) >= 11 : slip > 3.2;
         const dusty = !paved || Math.abs(car.lateralOffset) > track.halfWidth;
         const spray = track.biome === 'urban' && car.speed > 18;
         if ((slide || car.isBraking) && Math.abs(car.lateralOffset) < track.halfWidth - 1) {
@@ -1057,7 +1064,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           sim.buggies.find((b) => b.humanIndex === localOnlineHumanIndex) ?? sim.buggies[0];
         if (curPhase === 'playing' && localBuggy && !sim.allFinished) {
           const ratio = Math.abs(localBuggy.speed) / Math.max(1, localBuggy.stats.topSpeed);
-          const slip = localBuggy.grounded ? Math.abs(localBuggy.vx * Math.cos(localBuggy.yaw) - localBuggy.vz * Math.sin(localBuggy.yaw)) : 0;
+          const slip = sim.trackId === 'harbor' && !localBuggy.driftAngle ? 0 : localBuggy.grounded ? Math.abs(localBuggy.vx * Math.cos(localBuggy.yaw) - localBuggy.vz * Math.sin(localBuggy.yaw)) : 0;
           sound.setEngineActive(sim.countdownTimer <= 0, ratio, localBuggy.isBoosting, slip);
         } else {
           sound.setEngineActive(false, 0, false);
@@ -1097,7 +1104,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const p2 = curMode === 'splitscreen' && sim.buggies[1] ? sim.buggies[1] : p1;
         const avgRatio =
           (Math.abs(p1.speed) / p1.stats.topSpeed + Math.abs(p2.speed) / p2.stats.topSpeed) * 0.5;
-        const slip = p1.grounded ? Math.abs(p1.vx * Math.cos(p1.yaw) - p1.vz * Math.sin(p1.yaw)) : 0;
+        const slip = sim.trackId === 'harbor' && !p1.driftAngle ? 0 : p1.grounded ? Math.abs(p1.vx * Math.cos(p1.yaw) - p1.vz * Math.sin(p1.yaw)) : 0;
         sound.setEngineActive(sim.countdownTimer <= 0, avgRatio, p1.isBoosting || p2.isBoosting, slip);
 
         if (sim.allFinished) {
@@ -1160,11 +1167,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (!light.visible || !car) return;
         const fx = -Math.sin(car.yaw);
         const fz = -Math.cos(car.yaw);
-        light.position.set(car.x + fx * 1.65, car.y + 1.0, car.z + fz * 1.65);
+        light.position.set(car.x + fx * 1.8, car.y + 0.72, car.z + fz * 1.8);
         const targetX = car.x + fx * 22;
         const targetZ = car.z + fz * 22;
         const { groundY } = groundHeightAt(sim.trackId, targetX, targetZ, sim.ramps, sim.lengthMeters);
         light.target.position.set(targetX, groundY + 0.22, targetZ);
+      });
+
+      dockLights.forEach((light, index) => {
+        light.visible = Boolean(lead && sim.trackId === 'harbor');
+        if (!lead || !light.visible) return;
+        const lamp = Math.max(0, Math.floor((lead.s - 18) / 39)) + index;
+        const side = lamp % 2 === 0 ? -1 : 1;
+        const point = trackToWorld(sim.trackId, 18 + lamp * 39, side * (TRACKS.harbor.halfWidth + 1.75), sim.lengthMeters);
+        light.position.set(point.x, point.y + 6.15, point.z);
+        light.color.set(lamp % 4 < 2 ? '#ffc58a' : '#7ac4ff');
       });
 
       // Render Viewport(s)

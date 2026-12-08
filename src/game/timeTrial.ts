@@ -1,3 +1,4 @@
+import { routeRecordKey } from './tracks.ts';
 import type { TrackDistanceKm, TrackId } from './types.ts';
 
 export type GhostFrame = [time: number, x: number, y: number, z: number, yaw: number];
@@ -34,7 +35,7 @@ export function nextTrialMedal(best: TrialMedal | null): TrialMedal | null {
 
 export function loadTimeTrial(track: TrackId, distance: TrackDistanceKm): TimeTrialRecord | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_PREFIX + track + ':' + distance);
+    const raw = window.localStorage.getItem(STORAGE_PREFIX + routeRecordKey(track) + ':' + distance);
     if (!raw) return null;
     const record: TimeTrialRecord = JSON.parse(raw);
     if (!record || !Number.isFinite(record.time) || record.time <= 0 ||
@@ -56,7 +57,7 @@ export function loadTimeTrial(track: TrackId, distance: TrackDistanceKm): TimeTr
 
 export function saveTimeTrial(track: TrackId, distance: TrackDistanceKm, record: TimeTrialRecord): boolean {
   try {
-    window.localStorage.setItem(STORAGE_PREFIX + track + ':' + distance, JSON.stringify(record));
+    window.localStorage.setItem(STORAGE_PREFIX + routeRecordKey(track) + ':' + distance, JSON.stringify(record));
     return true;
   } catch {
     return false;

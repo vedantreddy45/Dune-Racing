@@ -188,6 +188,7 @@ function createWheelMesh(
 export function createBuggyMesh(
   config: BuggyConfig,
   contactShadowMap: THREE.Texture,
+  harborFinish = false,
 ): BuggyVisual {
   const root = new THREE.Group();
   const chassisGroup = new THREE.Group();
@@ -198,12 +199,14 @@ export function createBuggyMesh(
   const materialsToDispose: THREE.Material[] = [];
 
   const baseColor = new THREE.Color(config.colorHex);
+  if (harborFinish) baseColor.offsetHSL(0, 0.12, -0.085);
   const bodyMaterial = new THREE.MeshPhysicalMaterial({
     color: baseColor.clone(),
-    roughness: 0.34,
-    metalness: 0.28,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.16,
+    roughness: harborFinish ? 0.23 : 0.34,
+    metalness: harborFinish ? 0.48 : 0.28,
+    clearcoat: harborFinish ? 1 : 0.72,
+    clearcoatRoughness: harborFinish ? 0.095 : 0.16,
+    envMapIntensity: harborFinish ? 1.5 : 1,
   });
   const cageMat = new THREE.MeshStandardMaterial({
     color: '#1e2430',
@@ -397,6 +400,26 @@ export function createBuggyMesh(
         (roofHeight + cabinFloor) / 2, 0.17, cageMat);
     }
 
+  }
+
+  if (harborFinish) {
+    const plateMat = new THREE.MeshStandardMaterial({ color: '#d4e5ed', roughness: 0.38, metalness: 0.55 });
+    materialsToDispose.push(plateMat);
+    const rear = hypercar ? 2.055 : 1.72;
+    const deckY = hypercar ? 0.08 : 0.34;
+    addPanel(0.38, 0.10, 0.022, 0, deckY, rear, cageMat);
+    addPanel(0.29, 0.065, 0.022, 0, deckY + 0.008, rear + 0.018, plateMat);
+    for (const side of [-1, 1]) {
+      const lampZ = hypercar ? 1.96 : 1.72;
+      const tailY = hypercar ? 0.205 : 0.547;
+      for (let segment = 0; segment < 3; segment++) {
+        addPanel(0.065, 0.027, 0.024, side * (0.41 + segment * 0.12), tailY + segment * 0.013, lampZ, tailLightMat);
+      }
+      addPanel(0.052, 0.027, hypercar ? 1.3 : 0.95, side * (hypercar ? 0.9 : 0.86),
+        hypercar ? -0.18 : 0.31, 0.14, rimMat);
+      addPanel(0.19, 0.028, 0.15, side * 0.68, roofHeight * (hypercar ? 0.29 : 0.72),
+        -0.38, rimMat);
+    }
   }
 
   // 6. Twin Rear Exhaust Pipes + Boost Flame Cones

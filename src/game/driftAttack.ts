@@ -1,3 +1,4 @@
+import { routeRecordKey } from './tracks.ts';
 import type { TrackDistanceKm, TrackId } from './types.ts';
 
 export interface DriftAttackState {
@@ -77,7 +78,7 @@ export function driftMedal(score: number, targets: ReturnType<typeof driftTarget
 
 export function loadDriftBest(track: TrackId, length: TrackDistanceKm): number {
   try {
-    const value = Number(window.localStorage.getItem(PREFIX + track + ':' + length));
+    const value = Number(window.localStorage.getItem(PREFIX + routeRecordKey(track) + ':' + length));
     return Number.isSafeInteger(value) && value > 0 ? value : 0;
   } catch {
     return 0;
@@ -87,7 +88,7 @@ export function loadDriftBest(track: TrackId, length: TrackDistanceKm): number {
 export function saveDriftBest(track: TrackId, length: TrackDistanceKm, score: number): boolean {
   try {
     const best = loadDriftBest(track, length);
-    if (score > best) window.localStorage.setItem(PREFIX + track + ':' + length, String(score));
+    if (score > best) window.localStorage.setItem(PREFIX + routeRecordKey(track) + ':' + length, String(score));
     return true;
   } catch {
     return false;

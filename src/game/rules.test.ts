@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { harborVehicleContact, initHarborPhysics } from './harborPhysics.ts';
 import assert from 'node:assert/strict';
 import {
   addLeaderboardRecord,
@@ -28,6 +29,8 @@ import { roomStartBlocker } from './roomRules.ts';
 import { TimeTrialRecorder, nextTrialMedal, sampleGhost, trialMedal, trialTargets } from './timeTrial.ts';
 import { readStandardPad } from './gamepad.ts';
 import type { BuggyConfig, PlayerControlInput } from './types.ts';
+
+await initHarborPhysics();
 
 const p1Config: BuggyConfig = {
   name: 'PLAYER 1',
@@ -71,6 +74,38 @@ test('track spline maps world coordinates back to s and lateralOffset for 2km, 3
       assert.ok(startSample.tz < -0.9, 'Start tangent faces -Z');
     }
   }
+});
+
+test('Harbor is level through straights and banks only where curvature is high', () => {
+  const sim = createRaceSimulation({ trackId: 'harbor', distanceKm: 2, mode: 'solo', p1Config });
+  assert.equal(sim.ramps.length, 0);
+  for (let s = 0; s < 2000; s += 4) {
+    const sample = sampleTrackAt('harbor', s, 2000);
+    assert.equal(sample.y, 0);
+    if (Math.abs(sample.curvature) <= 0.012) assert.equal(Math.abs(sample.bank), 0);
+    assert.ok(Math.abs(sample.bank) <= 0.139);
+  }
+});
+
+test('normal Harbor steering and light braking cannot start a drift', () => {
+  const sim = createRaceSimulation({ trackId: 'harbor', distanceKm: 2, mode: 'timeTrial', p1Config, skipCountdown: true });
+  const [car] = sim.buggies;
+  Object.assign(car, { speed: 33, vz: -33 });
+  for (let i = 0; i < 20; i++) stepRaceSimulation(sim, 0.02, [{ ...idleInput, throttle: -0.3, steer: 0.41 }]);
+  assert.equal(car.driftGrip, 0);
+  assert.equal(car.bestDriftMeters, 0);
+});
+
+test('Harbor Rapier contact separates sides and rejects vertically separated cars', () => {
+  const sim = createRaceSimulation({ trackId: 'harbor', distanceKm: 2, mode: 'splitscreen',
+    p1Config, p2Config, fillWithAi: false, skipCountdown: true });
+  const [a, b] = sim.buggies;
+  Object.assign(a, { x: 0, y: 0, z: 0, yaw: 0 });
+  Object.assign(b, { x: 1.91, y: 0, z: 0, yaw: 0 });
+  const contact = harborVehicleContact(a, b);
+  assert.ok(contact && contact.nx > 0.98 && contact.overlap > 0);
+  b.y = 1.5;
+  assert.equal(harborVehicleContact(a, b), null);
 });
 
 test('all routes alternate banked turns and retain stable projection at both road edges', () => {

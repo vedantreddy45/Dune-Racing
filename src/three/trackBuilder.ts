@@ -26,7 +26,7 @@ function buildRoadAndTerrainGeometry(
   const sStart = -50;
   // Extend road & terrain 180m past finish line so cars always remain on solid track
   const sEnd = lengthMeters + 180;
-  const step = 3;
+  const step = trackId === 'harbor' ? 1.5 : 3;
   const rows = Math.floor((sEnd - sStart) / step) + 1;
 
   const roadVerts: number[] = [];
@@ -595,7 +595,7 @@ export function buildTrackSceneContent(
   if (track.biome === 'urban' || track.biome === 'coast') {
     const urban = track.biome === 'urban';
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const boxes: { s: number; offset: number; lift: number; width: number; height: number; depth: number; color: string; lit?: boolean }[] = [];
+    const boxes: { s: number; offset: number; lift: number; width: number; height: number; depth: number; color: string; lit?: boolean; facadeZ?: number }[] = [];
     const poolVerts: number[] = [];
     const poolColors: number[] = [];
     const poolIndices: number[] = [];
@@ -650,10 +650,23 @@ export function buildTrackSceneContent(
         const buildingOffset = side * (track.halfWidth + 18);
         boxes.push({ s, offset: buildingOffset, lift: height / 2 - 0.2,
           width: 23, height, depth: 34, color: ['#344355', '#61546a', '#475169'][i % 3] });
-        for (let window = -12; window <= 12; window += 4) {
-          boxes.push({ s: s + window, offset: buildingOffset - side * 11.52, lift: height - 2,
-            width: 0.12, height: 0.85, depth: 2, color: window % 8 === 0 ? '#f4cb79' : '#8ac9dd', lit: (i + window) % 3 !== 0 });
+        const facade = buildingOffset - side * 11.56;
+        for (let level = 3.4; level < height - 0.6; level += 3) {
+          for (let window = -12; window <= 12; window += 4) {
+            const active = (i + window + Math.floor(level)) % 4 !== 0;
+            boxes.push({ s, offset: facade, facadeZ: window, lift: level,
+              width: 0.14, height: 1.14, depth: 2.5, color: '#242c38' });
+            boxes.push({ s, offset: facade - side * 0.085, facadeZ: window, lift: level,
+              width: 0.08, height: 0.88, depth: 2.21,
+              color: active ? (i % 3 === 0 ? '#dca56f' : '#5f9dbc') : '#242e3f', lit: active });
+            boxes.push({ s, offset: facade - side * 0.15, facadeZ: window, lift: level,
+              width: 0.11, height: 0.94, depth: 0.072, color: '#384859' });
+          }
         }
+        boxes.push({ s, offset: facade - side * 0.06, facadeZ: 4, lift: 1.26,
+          width: 0.12, height: 2.4, depth: 5.6, color: '#323c4d' });
+        boxes.push({ s, offset: facade - side * 0.32, facadeZ: 4, lift: 2.63,
+          width: 0.3, height: 0.14, depth: 4.9, color: '#ffd390', lit: true });
         boxes.push({ s: s + 22, offset: buildingOffset + side * 1.8, lift: 1.25,
           width: 3.2, height: 2.5, depth: 10, color: ['#b04c43', '#346e8a', '#b18953'][i % 3] });
       }
@@ -664,10 +677,11 @@ export function buildTrackSceneContent(
       const batch = boxes.filter((box) => Boolean(box.lit) === lit);
       if (!batch.length) continue;
       const props = new THREE.InstancedMesh(boxGeo, lit ? lampMat : boxMat, batch.length);
-      batch.forEach(({ s, offset, lift, width, height, depth, color }, index) => {
+      batch.forEach(({ s, offset, lift, width, height, depth, color, facadeZ = 0 }, index) => {
         const point = trackToWorld(sim.trackId, s, offset, sim.lengthMeters);
         const { groundY } = groundHeightAt(sim.trackId, point.x, point.z, sim.ramps, sim.lengthMeters);
-        dummy.position.set(point.x, groundY + lift, point.z);
+        dummy.position.set(point.x + Math.sin(point.sample.yaw) * facadeZ,
+          groundY + lift, point.z + Math.cos(point.sample.yaw) * facadeZ);
         dummy.rotation.set(0, point.sample.yaw, 0);
         dummy.scale.set(width, height, depth);
         dummy.updateMatrix();
@@ -704,6 +718,30 @@ export function buildTrackSceneContent(
       geometries.push(waterGeo);
       materials.push(waterMat);
     }
+  }
+
+  const signalLenses: THREE.MeshStandardMaterial[] = [];
+  if (wet) {
+    const lensGeo = new THREE.SphereGeometry(0.12, 12, 8);
+    const housingGeo = new THREE.BoxGeometry(0.38, 1.03, 0.30);
+    const housingMat = new THREE.MeshStandardMaterial({ color: '#181d28', roughness: 0.57 });
+    const colors = ['#ff382f', '#ffb92c', '#6aff8c'];
+    colors.forEach((color) => signalLenses.push(new THREE.MeshStandardMaterial({
+      color: '#252c36', emissive: color, emissiveIntensity: 0.1, roughness: 0.29,
+    })));
+    for (const side of [-1, 1]) {
+      const base = trackToWorld(sim.trackId, 22, side * (track.halfWidth - 0.52), sim.lengthMeters);
+      const housing = new THREE.Mesh(housingGeo, housingMat);
+      housing.position.set(base.x, base.y + 2.37, base.z);
+      group.add(housing);
+      signalLenses.forEach((mat, index) => {
+        const lens = new THREE.Mesh(lensGeo, mat);
+        lens.position.set(base.x, base.y + 2.69 - index * 0.30, base.z + 0.175);
+        group.add(lens);
+      });
+    }
+    geometries.push(lensGeo, housingGeo);
+    materials.push(housingMat, ...signalLenses);
   }
 
   // 6. Power-Up Crystal Pods
@@ -788,6 +826,10 @@ export function buildTrackSceneContent(
   }
 
   const syncDynamicEntities = (currentSim: RaceSimulation, elapsed: number) => {
+    const signal = currentSim.countdownTimer > 1.3 ? 0 : currentSim.countdownTimer > 0 ? 1 : 2;
+    signalLenses.forEach((lens, index) => {
+      lens.emissiveIntensity = index === signal && currentSim.elapsedTime < 5 ? 3.3 : 0.12;
+    });
     for (let i = 0; i < currentSim.pickups.length; i++) {
       const p = currentSim.pickups[i];
       const mesh = pickupMeshes[i];

@@ -5,6 +5,7 @@ import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { roomStartBlocker } from './src/game/roomRules.ts';
 import { isTrackId } from './src/game/tracks.ts';
+import { initHarborPhysics } from './src/game/harborPhysics.ts';
 import { createRaceSimulation, stepRaceSimulation } from './src/game/physics.ts';
 import { CHASSIS_OPTIONS } from './src/game/types.ts';
 import type {
@@ -302,6 +303,7 @@ function startRoomRace(room: RoomInternal): void {
 }
 
 async function bootstrap() {
+  await initHarborPhysics();
   const app = express();
   app.use(express.json());
 

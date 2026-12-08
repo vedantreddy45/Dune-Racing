@@ -1,3 +1,4 @@
+import { projectManhattan, sampleManhattan } from './manhattan.ts';
 import type {
   TrackBoostPad,
   TrackDefinition,
@@ -82,6 +83,23 @@ export const TRACKS: Record<TrackId, TrackDefinition> = {
     biome: 'urban',
     difficulty: 'Technical',
   },
+  manhattan: {
+    id: 'manhattan',
+    name: 'New York · Midtown',
+    subtitle: 'Midnight avenues, lit towers & ninety-degree turns',
+    halfWidth: 11.8,
+    skyColor: '#161d38',
+    fogColor: '#273354',
+    fogDensity: 0.00185,
+    sunColor: '#c9d6ff',
+    hemiSkyColor: '#91a5ef',
+    hemiGroundColor: '#54425c',
+    roadColor: '#252935',
+    shoulderColor: '#777786',
+    terrainColor: '#282c38',
+    biome: 'urban',
+    difficulty: 'Technical',
+  },
   riviera: {
     id: 'riviera',
     name: 'Riviera Overlook',
@@ -106,6 +124,7 @@ export const TRACK_LIST: TrackDefinition[] = [
   TRACKS.pinecrest,
   TRACKS.saltflats,
   TRACKS.harbor,
+  TRACKS.manhattan,
   TRACKS.riviera,
 ];
 
@@ -139,7 +158,7 @@ interface Harmonic {
 }
 
 const TRACK_CURVES: Record<
-  TrackId,
+  Exclude<TrackId, 'manhattan'>,
   {
     xHarmonics: Harmonic[];
     yHarmonics: Harmonic[];
@@ -204,7 +223,7 @@ const TRACK_CURVES: Record<
 };
 
 // Local S-curves add distinct technical sections without making the forward course coordinate ambiguous.
-const TURN_SECTIONS: Record<TrackId, readonly [start: number, length: number, width: number][]> = {
+const TURN_SECTIONS: Record<Exclude<TrackId, 'manhattan'>, readonly [start: number, length: number, width: number][]> = {
   redrock: [[218, 224, 16], [624, 188, -12], [1015, 245, 19]],
   pinecrest: [[158, 188, -14], [531, 182, 13], [891, 203, -15]],
   saltflats: [[270, 278, 18], [775, 231, -15], [1091, 242, 16]],
@@ -233,6 +252,7 @@ export function sampleTrackAt(
   lengthMeters: number = DEFAULT_RACE_LENGTH_METERS,
 ): TrackSample {
   const s = Math.max(-60, Math.min(lengthMeters + 220, rawS));
+  if (trackId === 'manhattan') return sampleManhattan(s);
   const curve = TRACK_CURVES[trackId];
   const [env, envSlope, envAcceleration] = startFinishEnvelope(s, lengthMeters);
 
@@ -336,6 +356,7 @@ export function worldToTrackCoord(
   z: number,
   lengthMeters: number = DEFAULT_RACE_LENGTH_METERS,
 ): { s: number; lateralOffset: number; sample: TrackSample } {
+  if (trackId === 'manhattan') return projectManhattan(x, z, lengthMeters);
   const curve = TRACK_CURVES[trackId];
   let s = -z / curve.zCompression;
   s = Math.max(-50, Math.min(lengthMeters + 210, s));
@@ -368,7 +389,7 @@ export function getTrackRamps(
   const ramps: TrackRamp[] = [];
   const offsetChoices = [0, -3.8, 3.8, -2.5, 2.5];
   let idx = 0;
-  if (trackId === 'harbor') return [];
+  if (trackId === 'harbor' || trackId === 'manhattan') return [];
   const spacing = { redrock: 310, pinecrest: 260, saltflats: 415, riviera: 565 }[trackId];
   for (let s = 210; s < lengthMeters - 180; s += spacing) {
     const offset = offsetChoices[(idx + seed) % offsetChoices.length];

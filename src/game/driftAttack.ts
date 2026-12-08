@@ -62,7 +62,7 @@ export function updateDriftAttack(state: DriftAttackState, frame: {
 
 const PREFIX = 'dune-racing:drift-attack:v1:';
 const GOLD_POINTS_PER_KM: Record<TrackId, number> = {
-  redrock: 210, pinecrest: 255, saltflats: 160, harbor: 235, riviera: 225,
+  redrock: 210, pinecrest: 255, saltflats: 160, harbor: 235, manhattan: 210, riviera: 225,
 };
 
 export function driftTargets(track: TrackId, length: TrackDistanceKm) {

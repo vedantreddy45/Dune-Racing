@@ -17,7 +17,7 @@ export type TrialMedal = 'gold' | 'silver' | 'bronze';
 export const TRIAL_MEDALS: readonly TrialMedal[] = ['gold', 'silver', 'bronze'];
 
 const GOLD_SECONDS_PER_KM: Record<TrackId, number> = {
-  redrock: 21.0, pinecrest: 22.0, saltflats: 22.0, harbor: 21.5, riviera: 22.3,
+  redrock: 21.0, pinecrest: 22.0, saltflats: 22.0, harbor: 21.5, manhattan: 35.0, riviera: 22.3,
 };
 
 export function trialTargets(track: TrackId, distance: TrackDistanceKm): Record<TrialMedal, number> {

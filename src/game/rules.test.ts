@@ -71,7 +71,7 @@ test('track spline maps world coordinates back to s and lateralOffset for 2km, 3
         );
       }
       const startSample = sampleTrackAt(trackId, 0, lengthMeters);
-      assert.ok(startSample.tz < -0.9, 'Start tangent faces -Z');
+      assert.ok(startSample.tz < -0.7, 'Start tangent has a negative Z component');
     }
   }
 });
@@ -84,6 +84,27 @@ test('Harbor is level through straights and banks only where curvature is high',
     assert.equal(sample.y, 0);
     if (Math.abs(sample.curvature) <= 0.012) assert.equal(Math.abs(sample.bank), 0);
     assert.ok(Math.abs(sample.bank) <= 0.139);
+  }
+});
+
+test('Midtown stays level across the whole road and keeps both directions of city turns', () => {
+  for (const distanceKm of [2, 3, 5] as const) {
+    const { lengthMeters, ramps } = createRaceSimulation({ trackId: 'manhattan', distanceKm, mode: 'solo', p1Config });
+    assert.deepEqual(ramps, []);
+    const turns = new Set<number>();
+    for (let s = 0; s <= lengthMeters; s += 5) {
+      const sample = sampleTrackAt('manhattan', s, lengthMeters);
+      turns.add(Math.sign(sample.curvature));
+      assert.equal(sample.bank, 0);
+      for (const lateral of [-11.5, 11.5]) {
+        const world = trackToWorld('manhattan', s, lateral, lengthMeters);
+        const projected = worldToTrackCoord('manhattan', world.x, world.z, lengthMeters);
+        assert.equal(world.y, 0);
+        assert.ok(Math.abs(projected.s - s) < 0.001);
+        assert.ok(Math.abs(projected.lateralOffset - lateral) < 0.001);
+      }
+    }
+    assert.deepEqual([...turns].sort(), [-1, 0, 1]);
   }
 });
 
@@ -108,8 +129,9 @@ test('Harbor Rapier contact separates sides and rejects vertically separated car
   assert.equal(harborVehicleContact(a, b), null);
 });
 
-test('all routes alternate banked turns and retain stable projection at both road edges', () => {
+test('banked routes alternate banked turns and retain stable projection at both road edges', () => {
   for (const track of TRACK_LIST) {
+    if (track.id === 'manhattan') continue;
     for (const length of [2000, 3000, 5000]) {
       let left = 0;
       let right = 0;

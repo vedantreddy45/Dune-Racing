@@ -35,7 +35,7 @@ function createRoadTextures(track: TrackDefinition, anisotropy: number): {
   bctx.fillStyle = '#808080';
   bctx.fillRect(0, 0, 256, 256);
 
-  ctx.fillStyle = track.shoulderColor;
+  ctx.fillStyle = track.id === 'manhattan' ? '#494a50' : track.shoulderColor;
   ctx.fillRect(0, 0, 19, 256);
   ctx.fillRect(237, 0, 19, 256);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
@@ -69,6 +69,26 @@ function createRoadTextures(track: TrackDefinition, anisotropy: number): {
     const g = Math.floor(90 + rand() * 80);
     bctx.fillStyle = `rgb(${g},${g},${g})`;
     bctx.fillRect(x, y, r + 0.5, r + 0.5);
+  }
+
+  if (track.id === 'manhattan') {
+    ctx.strokeStyle = 'rgba(9,11,16,0.23)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(18, 112);
+    ctx.bezierCurveTo(100, 108, 157, 117, 237, 109);
+    ctx.stroke();
+    for (const [x, y] of [[52, 81], [193, 224]]) {
+      ctx.strokeStyle = 'rgba(1,3,8,0.52)';
+      ctx.lineWidth = 1.2;
+      ctx.fillStyle = '#292b34';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 4.8, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#42444b';
+      for (let line = -4; line <= 4; line += 2) ctx.fillRect(x - 2, y + line, 4, 0.6);
+    }
   }
 
   const roadMap = new THREE.CanvasTexture(c);

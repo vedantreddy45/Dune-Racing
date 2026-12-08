@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildManhattanScenery } from './manhattanScenery';
 import {
   groundHeightAt,
   sampleTrackAt,
@@ -26,7 +27,7 @@ function buildRoadAndTerrainGeometry(
   const sStart = -50;
   // Extend road & terrain 180m past finish line so cars always remain on solid track
   const sEnd = lengthMeters + 180;
-  const step = trackId === 'harbor' ? 1.5 : 3;
+  const step = trackId === 'harbor' || trackId === 'manhattan' ? 1.5 : 3;
   const rows = Math.floor((sEnd - sStart) / step) + 1;
 
   const roadVerts: number[] = [];
@@ -184,13 +185,15 @@ export function buildTrackSceneContent(
   geometries.push(roadGeo, terrainGeo);
 
   const wet = track.biome === 'urban';
+  const cinematic = sim.trackId === 'manhattan';
   const roadMat = new THREE.MeshPhysicalMaterial({
+    color: cinematic ? '#777e91' : '#ffffff',
     map: textures.roadMap,
     bumpMap: textures.roadBump,
     bumpScale: wet ? 0.09 : 0.22,
-    roughness: wet ? 0.39 : 0.88,
-    metalness: wet ? 0.12 : 0.04,
-    clearcoat: wet ? 0.65 : 0,
+    roughness: cinematic ? 0.53 : wet ? 0.39 : 0.88,
+    metalness: cinematic ? 0.03 : wet ? 0.12 : 0.04,
+    clearcoat: cinematic ? 0.32 : wet ? 0.65 : 0,
     clearcoatRoughness: 0.28,
   });
   const terrainMat = new THREE.MeshStandardMaterial({
@@ -204,7 +207,8 @@ export function buildTrackSceneContent(
   roadMesh.receiveShadow = true;
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
-  group.add(roadMesh, terrainMesh);
+  const midtown = sim.trackId === 'manhattan' ? buildManhattanScenery(sim.lengthMeters, track.halfWidth) : undefined;
+  group.add(roadMesh, midtown?.group ?? terrainMesh);
 
   // Contrasting paint follows both shoulders, including the road's banking and grade.
   const edgePositions: number[] = [];
@@ -590,9 +594,10 @@ export function buildTrackSceneContent(
   }
   pylonInst.instanceMatrix.needsUpdate = true;
   pylonInst.computeBoundingSphere();
-  group.add(pylonInst);
+  if (!midtown) group.add(pylonInst);
+  else pylonInst.dispose();
 
-  if (track.biome === 'urban' || track.biome === 'coast') {
+  if (!midtown && (track.biome === 'urban' || track.biome === 'coast')) {
     const urban = track.biome === 'urban';
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     const boxes: { s: number; offset: number; lift: number; width: number; height: number; depth: number; color: string; lit?: boolean; facadeZ?: number }[] = [];
@@ -826,6 +831,7 @@ export function buildTrackSceneContent(
   }
 
   const syncDynamicEntities = (currentSim: RaceSimulation, elapsed: number) => {
+    midtown?.update(elapsed);
     const signal = currentSim.countdownTimer > 1.3 ? 0 : currentSim.countdownTimer > 0 ? 1 : 2;
     signalLenses.forEach((lens, index) => {
       lens.emissiveIntensity = index === signal && currentSim.elapsedTime < 5 ? 3.3 : 0.12;
@@ -875,6 +881,7 @@ export function buildTrackSceneContent(
       group.traverse((object) => {
         if (object instanceof THREE.InstancedMesh) object.dispose();
       });
+      midtown?.dispose();
       textures.dispose();
       for (const chevron of chevrons) chevron.texture.dispose();
       geometries.forEach((g) => g.dispose());

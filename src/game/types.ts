@@ -17,7 +17,7 @@ export type PlayMode = 'solo' | 'splitscreen' | 'online' | 'timeTrial' | 'driftA
 
 export type TrackDistanceKm = 2 | 3 | 5;
 
-export type TrackId = 'redrock' | 'pinecrest' | 'saltflats' | 'harbor' | 'riviera';
+export type TrackId = 'redrock' | 'pinecrest' | 'saltflats' | 'harbor' | 'riviera' | 'manhattan';
 
 export type ChassisId = 'striker' | 'bruiser' | 'dart' | 'rs5' | 'm4' | 'vortex';
 

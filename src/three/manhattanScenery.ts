@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AVENUE_SPACING, CITY_GRID_YAW, cityToWorld, STREET_SPACING, worldToCity } from '../game/manhattan';
 import { sampleTrackAt, trackToWorld, worldToTrackCoord } from '../game/tracks';
+import { buildMidtownStreetLife } from './midtownStreetLife';
 import { MIDTOWN_BUILDING_PROFILES } from './midtownBuildingProfiles';
 import facadeAtlasUrl from './assets/midtown-facades.png?url';
 
@@ -19,6 +20,7 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
   outline.closePath();
   const towerGeometry = new THREE.ExtrudeGeometry(outline, { depth: 1, bevelEnabled: false })
     .translate(0, 0, -0.5).rotateX(-Math.PI / 2);
+  const signalLens = new THREE.SphereGeometry(0.5, 10, 8);
   const archGeometry = new THREE.TorusGeometry(0.5, 0.075, 6, 16, Math.PI);
   const columnGeometry = new THREE.CylinderGeometry(0.43, 0.5, 1, 8);
   const batches: Batch[] = [];
@@ -118,6 +120,8 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     makeSign('EMPIRE', '#7c2548', '#fff2c0', 'THEATRE DISTRICT'),
     makeSign('NIGHT LINE', '#13334a', '#6efbdd', 'OPEN ALL NIGHT'),
   ];
+  const shopSigns = [makeSign('DELI', '#651e2d', '#ffe6ae'), makeSign('COFFEE', '#242e36', '#ffdca4'),
+    makeSign('MARKET', '#194833', '#fcf0bd'), makeSign('BOOKS', '#342f5a', '#f2e5d0')];
   const streetSigns = ['W 34 ST', 'W 42 ST', 'W 50 ST', 'W 57 ST', '5 AV', '6 AV', '7 AV', '8 AV']
     .map((name) => makeSign(name, '#086243', '#f1fdec'));
   const glowMap = makeTexture(64, 64, (ctx) => {
@@ -186,6 +190,8 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
       put(solid, u, face, 2.45, span, 4.55, 0.36, style === 1 ? '#716560' : '#3e4652');
       put(solid, u, face + side * 0.22, 4.72, span + 0.45, 0.30, 0.7, '#655c54');
       put(solid, u, face + side * 0.14, 0.28, span + 0.18, 0.4, 0.52, '#313340');
+      put(shopSigns[Math.abs(Math.round(u / 38)) % shopSigns.length], u, face + side * 0.38, 4.17,
+        Math.min(5.6, span), 1.35, 1, '#ffffff', CITY_GRID_YAW + (side > 0 ? Math.PI : 0));
       for (let i = 0; i < bays; i++) {
         const at = u - span / 2 + (i + 0.5) * bay;
         put(glass, at, face + side * 0.21, 1.9, bay * 0.75, 2.95, 0.15, i % 3 === 1 ? '#bcc4ba' : '#776955');
@@ -205,8 +211,11 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     const midV = v0 + STREET_SPACING / 2;
     put(paint, midU, midV, -0.29, AVENUE_SPACING, STREET_SPACING, 1, '#272934');
     put(solid, midU, midV, -0.02, AVENUE_SPACING - 48, 0.36, STREET_SPACING - 48, '#6d707d');
-    for (let seam = 25; seam < AVENUE_SPACING - 22; seam += 5) {
-      for (const side of [25, STREET_SPACING - 25]) {
+    for (const curb of [18, STREET_SPACING - 18]) {
+      put(solid, midU, v0 + curb, -0.02, AVENUE_SPACING - 63, 0.36, 12, '#686b79');
+    }
+    for (let seam = 34; seam < AVENUE_SPACING - 31; seam += 5) {
+      for (const side of [16, STREET_SPACING - 16]) {
         put(paint, u0 + seam, v0 + side, 0.165, 0.045, 2.2, 1, '#525968');
       }
     }
@@ -261,8 +270,11 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
 
   const signalColors = ['#ff4439', '#ffc941', '#47ff9e'];
   const phases = [0, 1].map(() => signalColors.map(() =>
-    batch(box, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }))));
+    batch(signalLens, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }))));
   const addSignal = (u: number, v: number, direction: number) => {
+    const point = cityToWorld(u, v);
+    const nearest = worldToTrackCoord('manhattan', point.x, point.z, length);
+    if (Math.hypot(nearest.sample.x - point.x, nearest.sample.z - point.z) < halfWidth + 6.5) return;
     put(solid, u, v, 3.45, 0.16, 6.9, 0.16, '#394253');
     put(solid, u, v, 5.65, 0.57, 1.7, 0.58, '#8e7041');
     signalColors.forEach((tint, index) => {
@@ -283,10 +295,10 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     const route = worldToTrackCoord('manhattan', center.x, center.z, length);
     const near = Math.hypot(route.sample.x - center.x, route.sample.z - center.z);
     if (near > 41 || route.s < -12 || route.s > length + 60) continue;
-    addSignal(u - 13.8, v - 13.8, 0);
-    addSignal(u + 13.8, v + 13.8, 0);
-    addSignal(u + 13.8, v - 13.8, 1);
-    addSignal(u - 13.8, v + 13.8, 1);
+    addSignal(u - 18.5, v - 18.5, 0);
+    addSignal(u + 18.5, v + 18.5, 0);
+    addSignal(u + 18.5, v - 18.5, 1);
+    addSignal(u - 18.5, v + 18.5, 1);
     for (const side of [-1, 1]) {
       for (let stripe = -11; stripe <= 11; stripe += 2.2) {
         put(paint, u + 16 * side, v + stripe, 0.049, 3.3, 1.08, 1, '#e4e4dc');
@@ -301,8 +313,8 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     }
     const street = ((row + 1) % 4 + 4) % 4;
     const avenue = ((column + 2) % 4 + 4) % 4;
-    put(streetSigns[street], u - 13.8, v - 13.8, 4.25, 2.1, 0.56, 1, '#ffffff');
-    put(streetSigns[avenue + 4], u - 13.8, v - 13.8, 3.64, 1.8, 0.49, 1, '#ffffff', CITY_GRID_YAW + Math.PI / 2);
+    put(streetSigns[street], u - 18.5, v - 18.5, 4.25, 2.1, 0.56, 1, '#ffffff');
+    put(streetSigns[avenue + 4], u - 18.5, v - 18.5, 3.64, 1.8, 0.49, 1, '#ffffff', CITY_GRID_YAW + Math.PI / 2);
   }
 
   for (let s = 4; s < length + 18; s += 3.35) {
@@ -319,6 +331,7 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
 
   for (let s = 16, lamp = 0; s < length + 44; s += 32, lamp++) {
     const side = lamp % 2 === 0 ? -1 : 1;
+    if (sampleTrackAt('manhattan', s, length).curvature !== 0) continue;
     const point = trackToWorld('manhattan', s, side * (halfWidth + 2.55), length);
     const { u, v } = worldToCity(point.x, point.z);
     const yaw = point.sample.yaw;
@@ -357,9 +370,13 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     }
   }
 
+  const streetLife = buildMidtownStreetLife(districts, length, halfWidth);
+  group.add(streetLife.group);
+  streetLife.update(0, [0]);
   return {
     group,
-    update(elapsed: number) {
+    update(elapsed: number, racers: readonly number[]) {
+      streetLife.update(elapsed, racers);
       const phase = elapsed % 18;
       phases.forEach((colors, direction) => {
         const local = (phase + 9 * direction) % 18;
@@ -369,6 +386,8 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     },
     dispose() {
       atlas.onload = null;
+      streetLife.dispose();
+      signalLens.dispose();
       box.dispose();
       plane.dispose();
       floor.dispose();

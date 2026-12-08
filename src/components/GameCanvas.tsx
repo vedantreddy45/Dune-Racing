@@ -415,7 +415,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             particles.burst(ev.x, ev.y, ev.z, 12, '#38bdf8', 7, 0.55);
           } else if (ev.type === 'shockwave') {
             particles.burst(ev.x, ev.y + 0.5, ev.z, 22, '#facc15', 14, 0.75);
-          } else if (ev.type === 'collision') {
+          } else if (ev.type === 'collision' || ev.type === 'crash') {
             particles.burst(ev.x, ev.y + 0.38, ev.z, Math.ceil(9 + 19 * ev.intensity), '#ffcc76', 6 + ev.intensity * 10, 0.34);
             particles.burst(ev.x, ev.y + 0.22, ev.z, 6, '#89909e', 4, 0.8);
           } else if (ev.type === 'oilHit') {

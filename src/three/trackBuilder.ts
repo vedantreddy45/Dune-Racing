@@ -727,21 +727,25 @@ export function buildTrackSceneContent(
 
   const signalLenses: THREE.MeshStandardMaterial[] = [];
   if (wet) {
-    const lensGeo = new THREE.SphereGeometry(0.12, 12, 8);
-    const housingGeo = new THREE.BoxGeometry(0.38, 1.03, 0.30);
+    const lensGeo = new THREE.SphereGeometry(midtown ? 0.17 : 0.12, 12, 8);
+    const housingGeo = midtown ? new THREE.BoxGeometry(2.0, 0.52, 0.34) : new THREE.BoxGeometry(0.38, 1.03, 0.30);
     const housingMat = new THREE.MeshStandardMaterial({ color: '#181d28', roughness: 0.57 });
     const colors = ['#ff382f', '#ffb92c', '#6aff8c'];
     colors.forEach((color) => signalLenses.push(new THREE.MeshStandardMaterial({
       color: '#252c36', emissive: color, emissiveIntensity: 0.1, roughness: 0.29,
     })));
-    for (const side of [-1, 1]) {
-      const base = trackToWorld(sim.trackId, 22, side * (track.halfWidth - 0.52), sim.lengthMeters);
+    for (const side of midtown ? [0] : [-1, 1]) {
+      const base = trackToWorld(sim.trackId, midtown ? 23.45 : 22, side * (track.halfWidth - 0.52), sim.lengthMeters);
       const housing = new THREE.Mesh(housingGeo, housingMat);
-      housing.position.set(base.x, base.y + 2.37, base.z);
+      housing.position.set(base.x, base.y + (midtown ? 5.02 : 2.37), base.z);
+      housing.rotation.y = base.sample.yaw;
       group.add(housing);
       signalLenses.forEach((mat, index) => {
         const lens = new THREE.Mesh(lensGeo, mat);
-        lens.position.set(base.x, base.y + 2.69 - index * 0.30, base.z + 0.175);
+        const lateral = midtown ? (index - 1) * 0.60 : 0;
+        lens.position.set(base.x + base.sample.nx * lateral + Math.sin(base.sample.yaw) * 0.175,
+          base.y + (midtown ? 5.02 : 2.69 - index * 0.30),
+          base.z + base.sample.nz * lateral + Math.cos(base.sample.yaw) * 0.175);
         group.add(lens);
       });
     }
@@ -831,7 +835,7 @@ export function buildTrackSceneContent(
   }
 
   const syncDynamicEntities = (currentSim: RaceSimulation, elapsed: number) => {
-    midtown?.update(elapsed);
+    midtown?.update(elapsed, currentSim.buggies.filter((car) => car.isHuman && !car.disconnected).map((car) => car.s));
     const signal = currentSim.countdownTimer > 1.3 ? 0 : currentSim.countdownTimer > 0 ? 1 : 2;
     signalLenses.forEach((lens, index) => {
       lens.emissiveIntensity = index === signal && currentSim.elapsedTime < 5 ? 3.3 : 0.12;

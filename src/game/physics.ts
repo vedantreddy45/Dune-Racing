@@ -1,3 +1,4 @@
+import { resolveManhattanImpact } from './manhattanImpact.ts';
 import { harborVehicleContact } from './harborPhysics.ts';
 import { createDriftAttack, updateDriftAttack } from './driftAttack.ts';
 import { draftTarget, radarContacts } from './racecraft.ts';
@@ -41,7 +42,7 @@ export function computeBuggyStats(config: BuggyConfig): BuggyStats {
   };
 }
 
-export function createAiPoolConfigs(usedColors: string[]): BuggyConfig[] {
+export function createAiPoolConfigs(usedColors: string[], trackId?: TrackId): BuggyConfig[] {
   const presets: BuggyConfig[] = [
     { name: 'KAI', colorHex: '#84cc16', accentHex: '#ecfccb', chassis: 'dart', tires: 'paddle', rig: 'wing' },
     { name: 'MARA', colorHex: '#ef4444', accentHex: '#fee2e2', chassis: 'bruiser', tires: 'mudder', rig: 'spare' },
@@ -50,6 +51,10 @@ export function createAiPoolConfigs(usedColors: string[]): BuggyConfig[] {
     { name: 'NOVA', colorHex: '#0ea5e9', accentHex: '#e0f2fe', chassis: 'striker', tires: 'paddle', rig: 'wing' },
     { name: 'BLITZ', colorHex: '#f97316', accentHex: '#fde047', chassis: 'bruiser', tires: 'knobby', rig: 'spare' },
   ];
+  if (trackId === 'manhattan') {
+    const cars = ['rs5', 'echelon', 'm4', 'vortex', 'echelon', 'm4'] as const;
+    presets.forEach((preset, index) => Object.assign(preset, { chassis: cars[index], tires: 'paddle', rig: index === 3 ? 'wing' : 'lightbar' }));
+  }
   const filtered = presets.filter((p) => !usedColors.includes(p.colorHex));
   return filtered.length >= 5 ? filtered : presets;
 }
@@ -122,7 +127,7 @@ export function createRaceSimulation(params: {
     ? Math.max(resolvedHumans.length, 1 + clampedOpponents)
     : resolvedHumans.length;
   const aiCount = Math.max(0, targetTotalRacers - resolvedHumans.length);
-  const aiPool = createAiPoolConfigs(resolvedHumans.map((h) => h.config.colorHex));
+  const aiPool = createAiPoolConfigs(resolvedHumans.map((h) => h.config.colorHex), trackId);
 
   const gridEntries: {
     id: string;
@@ -510,7 +515,8 @@ export function stepRaceSimulation(
   }
 
   const track = TRACKS[sim.trackId];
-  const cityHandling = sim.trackId === 'harbor' || sim.trackId === 'manhattan';
+  const manhattan = sim.trackId === 'manhattan';
+  const cityHandling = sim.trackId === 'harbor' || manhattan;
   const draftWakes = sim.buggies.length > 1 ? sim.buggies.map((car) => draftTarget(car, sim.buggies)) : [];
 
   for (const [index, buggy] of sim.buggies.entries()) {
@@ -684,7 +690,7 @@ export function stepRaceSimulation(
       const nx = sign * coordAfter.sample.nx;
       const nz = sign * coordAfter.sample.nz;
       const normalSpeed = Math.max(0, buggy.vx * nx + buggy.vz * nz);
-      const restitution = cityHandling ? 1.04 : 1.17;
+      const restitution = manhattan ? 1 : cityHandling ? 1.04 : 1.17;
       buggy.vx -= normalSpeed * restitution * nx;
       buggy.vz -= normalSpeed * restitution * nz;
       if (cityHandling) {
@@ -693,7 +699,7 @@ export function stepRaceSimulation(
         buggy.vz *= scrape;
       }
       const inwardCorrection = wrapAngle(coordAfter.sample.yaw - buggy.yaw);
-      buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * (cityHandling ? Math.min(0.15, normalSpeed * 0.008) : Math.min(0.38, normalSpeed * 0.023)));
+      if (!manhattan) buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * (cityHandling ? Math.min(0.15, normalSpeed * 0.008) : Math.min(0.38, normalSpeed * 0.023)));
       buggy.speed *= 1 - Math.min(0.45, normalSpeed * 0.014);
       if (normalSpeed > 3.2) {
         wallImpact = true;
@@ -819,7 +825,8 @@ export function stepRaceSimulation(
       if (distSq < 7.2) {
         p.cooldown = 4.5;
         if (!buggy.heldPowerUp) {
-          buggy.heldPowerUp = pickPowerUpForRank(buggy.rank, sim.buggies.length);
+          const item = pickPowerUpForRank(buggy.rank, sim.buggies.length);
+          buggy.heldPowerUp = manhattan && item === 'oil' ? 'shield' : item;
         } else {
           buggy.boostMeter = Math.min(100, buggy.boostMeter + 35);
         }
@@ -835,7 +842,7 @@ export function stepRaceSimulation(
       }
     }
 
-    if (buggy.grounded && buggy.shieldTimer <= 0 && buggy.nitroTimer <= 0) {
+    if (!manhattan && buggy.grounded && buggy.shieldTimer <= 0 && buggy.nitroTimer <= 0) {
       for (let i = sim.hazards.length - 1; i >= 0; i--) {
         const h = sim.hazards[i];
         if (h.ownerId === buggy.id && h.ttl > 16.5) continue;
@@ -918,6 +925,10 @@ export function stepRaceSimulation(
       if (dist < (cityHandling ? 4.65 : 4.3)) {
         const contact = cityHandling ? harborVehicleContact(a, b) : null;
         if (cityHandling && !contact) continue;
+        if (manhattan && contact) {
+          resolveManhattanImpact(sim, a, b, contact);
+          continue;
+        }
         const nx = contact?.nx ?? (dist > 0.001 ? dx / dist : 1);
         const nz = contact?.nz ?? (dist > 0.001 ? dz / dist : 0);
         const reach = (car: BuggyState) => {

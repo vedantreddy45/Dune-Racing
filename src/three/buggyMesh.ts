@@ -277,10 +277,20 @@ export function createBuggyMesh(
   const isTruck = config.chassis === 'bruiser';
   const isAudi = config.chassis === 'rs5';
   const isBmw = config.chassis === 'm4';
-  const hypercar = config.chassis === 'vortex';
+  const echelon = config.chassis === 'echelon';
+  const hypercar = config.chassis === 'vortex' || echelon;
   const street = isAudi || isBmw || hypercar;
   const isCoupe = config.chassis === 'dart' || street;
-  const hullGeo = hypercar ? createLoft([
+  const hullGeo = echelon ? createLoft([
+    [-2.08, 0.82, -0.19, -0.09, 0.04],
+    [-1.81, 0.95, -0.24, 0.15, 0.18],
+    [-1.28, 1.01, -0.25, 0.34, 0.23],
+    [-0.68, 0.95, -0.25, 0.20, 0.24],
+    [0.12, 0.94, -0.23, 0.26, 0.30],
+    [0.83, 1.06, -0.26, 0.42, 0.36],
+    [1.50, 1.04, -0.24, 0.41, 0.39],
+    [2.04, 0.88, -0.17, 0.26, 0.32],
+  ]) : hypercar ? createLoft([
     [-2.10, 0.69, -0.23, -0.10, -0.05],
     [-1.82, 0.90, -0.25, 0.18, 0.12],
     [-1.32, 1.04, -0.23, 0.44, 0.20],
@@ -335,10 +345,15 @@ export function createBuggyMesh(
     addPanel(1.64, 0.07, 0.38, 0, -0.25, -1.92, cageMat);
     addPanel(1.56, 0.13, 0.16, 0, -0.16, -2.00, cageMat);
     addPanel(1.52, 0.18, 0.31, 0, -0.15, 1.93, cageMat);
-    addPanel(1.95, 0.055, 0.32, 0, 0.76, 1.68, cageMat, 0.09);
+    addPanel(echelon ? 1.68 : 1.95, 0.055, 0.32, 0, echelon ? 0.44 : 0.76, 1.68, cageMat, 0.09);
     for (const side of [-1, 1]) {
-      addPanel(0.09, 0.46, 0.11, side * 0.64, 0.51, 1.66, cageMat, -0.09);
-      addPanel(0.065, 0.16, 0.32, side * 0.97, 0.76, 1.68, bodyMaterial);
+      if (!echelon) {
+        addPanel(0.09, 0.46, 0.11, side * 0.64, 0.51, 1.66, cageMat, -0.09);
+        addPanel(0.065, 0.16, 0.32, side * 0.97, 0.76, 1.68, bodyMaterial);
+      } else {
+        addPanel(0.30, 0.055, 0.095, side * 0.56, 0.28, 1.99, tailLightMat);
+        addPanel(0.24, 0.075, 0.28, side * 0.35, -0.08, 1.96, rimMat);
+      }
       addPanel(0.13, 0.042, 1.55, side * 0.89, -0.22, 0.06, cageMat);
       addPanel(0.065, 0.045, 0.52, side * 0.64, 0.28, -1.65, headlightMat, -0.37);
       addPanel(0.48, 0.045, 0.075, side * 0.61, 0.22, 1.95, tailLightMat);

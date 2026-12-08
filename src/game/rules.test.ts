@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { resolveManhattanImpact } from './manhattanImpact.ts';
 import { harborVehicleContact, initHarborPhysics } from './harborPhysics.ts';
 import assert from 'node:assert/strict';
 import {
@@ -106,6 +107,42 @@ test('Midtown stays level across the whole road and keeps both directions of cit
     }
     assert.deepEqual([...turns].sort(), [-1, 0, 1]);
   }
+});
+
+test('Midtown rear contact slows the trailing car without launching or steering either car', () => {
+  const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'splitscreen', p1Config, p2Config, fillWithAi: false });
+  const [rear, lead] = sim.buggies;
+  Object.assign(rear, { x: 0, z: 3.9, yaw: 0, speed: 36, vx: 0, vz: -36 });
+  Object.assign(lead, { x: 0, z: 0, yaw: 0, speed: 25, vx: 0, vz: -25 });
+  resolveManhattanImpact(sim, rear, lead, { nx: 0, nz: -1, x: 0, y: 0.5, z: 2, overlap: 0.19 });
+  assert.equal(rear.speed, 25);
+  assert.equal(rear.vz, -25);
+  assert.equal(lead.speed, 25);
+  assert.equal(lead.z, 0);
+  assert.equal(rear.yaw, 0);
+  assert.equal(lead.yaw, 0);
+  assert.equal(sim.events.length, 0);
+});
+
+test('Midtown distinguishes a severe side crash from a light sideswipe', () => {
+  for (const approach of [7, 27]) {
+    const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'splitscreen', p1Config, p2Config, fillWithAi: false });
+    const [striker, victim] = sim.buggies;
+    Object.assign(striker, { x: -2, z: 0, yaw: -Math.PI / 2, speed: approach, vx: approach, vz: 0 });
+    Object.assign(victim, { x: 0, z: 0, yaw: 0, speed: 26, vx: 0, vz: -26 });
+    resolveManhattanImpact(sim, striker, victim, { nx: 1, nz: 0, x: -1, y: 0.5, z: 0, overlap: 0.2 });
+    assert.equal(sim.events[0].type, approach > 20 ? 'crash' : 'collision');
+    assert.equal(victim.yaw, 0);
+    assert.equal(victim.vx, 0);
+    assert.ok(approach > 20 ? victim.speed < 10 : victim.speed > 22);
+  }
+});
+
+test('Midtown uses modern AI cars and accepts Echelon GT as a player car', () => {
+  const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'solo', p1Config: { ...p1Config, chassis: 'echelon' }, fillWithAi: true });
+  assert.equal(sim.buggies[0].config.chassis, 'echelon');
+  assert.ok(sim.buggies.length > 1);
+  assert.ok(sim.buggies.slice(1).every(({ config }) => ['echelon', 'rs5', 'm4', 'vortex'].includes(config.chassis)));
 });
 
 test('normal Harbor steering and light braking cannot start a drift', () => {

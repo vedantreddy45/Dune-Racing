@@ -15,7 +15,7 @@ export function initHarborPhysics(): Promise<void> {
 
 function hull(car: BuggyState): RoundCuboid {
   const shape = hulls.get(car.config.chassis === 'bruiser' ? 'truck' :
-    car.config.chassis === 'rs5' || car.config.chassis === 'm4' || car.config.chassis === 'vortex' ? 'coupe' : 'rally');
+    car.config.chassis === 'rs5' || car.config.chassis === 'm4' || car.config.chassis === 'vortex' || car.config.chassis === 'echelon' ? 'coupe' : 'rally');
   if (!shape) throw new Error('Harbor collision library has not initialized');
   return shape;
 }

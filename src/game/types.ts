@@ -19,7 +19,7 @@ export type TrackDistanceKm = 2 | 3 | 5;
 
 export type TrackId = 'redrock' | 'pinecrest' | 'saltflats' | 'harbor' | 'riviera' | 'manhattan';
 
-export type ChassisId = 'striker' | 'bruiser' | 'dart' | 'rs5' | 'm4' | 'vortex';
+export type ChassisId = 'striker' | 'bruiser' | 'dart' | 'rs5' | 'm4' | 'vortex' | 'echelon';
 
 export type TireId = 'knobby' | 'paddle' | 'mudder';
 
@@ -166,6 +166,7 @@ export interface RaceEvent {
     | 'oilHit'
     | 'magnet'
     | 'collision'
+    | 'crash'
     | 'jump'
     | 'land'
     | 'finish'
@@ -371,6 +372,16 @@ export const CHASSIS_OPTIONS: {
     handlingMod: 1.12,
     offroadMod: 0.88,
     mass: 1.04,
+  },
+  {
+    id: 'echelon',
+    name: 'Echelon GT',
+    role: 'Mid-engine supercar with active aero styling',
+    topSpeedMod: 1.0,
+    accelMod: 1.0,
+    handlingMod: 1.14,
+    offroadMod: 0.87,
+    mass: 1.07,
   },
 ];
 

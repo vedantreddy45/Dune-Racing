@@ -185,6 +185,7 @@ export class SoundEngine {
       case 'oilHit':
         this.playTone(340, 110, 0.3, 'square', 0.18);
         break;
+      case 'crash':
       case 'collision':
         this.playImpactNoise(0.17 + ev.intensity * 0.18, 2500, 0.66 * ev.intensity * volume);
         this.playTone(135, 35, 0.23, 'triangle', 0.40 * ev.intensity * volume);

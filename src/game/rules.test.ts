@@ -109,33 +109,82 @@ test('Midtown stays level across the whole road and keeps both directions of cit
   }
 });
 
-test('Midtown rear contact slows the trailing car without launching or steering either car', () => {
+test('Midtown rear impact transfers momentum without turning a centered hit into a spin', () => {
   const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'splitscreen', p1Config, p2Config, fillWithAi: false });
   const [rear, lead] = sim.buggies;
   Object.assign(rear, { x: 0, z: 3.9, yaw: 0, speed: 36, vx: 0, vz: -36 });
   Object.assign(lead, { x: 0, z: 0, yaw: 0, speed: 25, vx: 0, vz: -25 });
+  const before = rear.vz * rear.stats.mass + lead.vz * lead.stats.mass;
   resolveManhattanImpact(sim, rear, lead, { nx: 0, nz: -1, x: 0, y: 0.5, z: 2, overlap: 0.19 });
-  assert.equal(rear.speed, 25);
-  assert.equal(rear.vz, -25);
-  assert.equal(lead.speed, 25);
-  assert.equal(lead.z, 0);
-  assert.equal(rear.yaw, 0);
-  assert.equal(lead.yaw, 0);
-  assert.equal(sim.events.length, 0);
+  assert.ok(rear.speed > 25 && rear.speed < 36);
+  assert.ok(lead.speed < 36 && lead.speed > 25);
+  assert.ok(Math.abs(rear.vz * rear.stats.mass + lead.vz * lead.stats.mass - before) < 0.0001);
+  assert.equal(rear.impactYawRate, 0);
+  assert.equal(lead.impactYawRate, 0);
+  assert.deepEqual(sim.events.map((event) => event.type), ['collision']);
 });
 
-test('Midtown distinguishes a severe side crash from a light sideswipe', () => {
+test('Midtown gives a severe side hit more lateral movement and recovery than a light sideswipe', () => {
+  let lightDeflection = 0;
   for (const approach of [7, 27]) {
     const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'splitscreen', p1Config, p2Config, fillWithAi: false });
     const [striker, victim] = sim.buggies;
     Object.assign(striker, { x: -2, z: 0, yaw: -Math.PI / 2, speed: approach, vx: approach, vz: 0 });
     Object.assign(victim, { x: 0, z: 0, yaw: 0, speed: 26, vx: 0, vz: -26 });
-    resolveManhattanImpact(sim, striker, victim, { nx: 1, nz: 0, x: -1, y: 0.5, z: 0, overlap: 0.2 });
+    resolveManhattanImpact(sim, striker, victim, { nx: 1, nz: 0, x: -1, y: 0.5, z: 0.62, overlap: 0.2 });
     assert.equal(sim.events[0].type, approach > 20 ? 'crash' : 'collision');
     assert.equal(victim.yaw, 0);
-    assert.equal(victim.vx, 0);
-    assert.ok(approach > 20 ? victim.speed < 10 : victim.speed > 22);
+    assert.ok(victim.vx > 0 && victim.impactYawRate > 0);
+    if (approach < 20) {
+      lightDeflection = victim.vx;
+      assert.equal(victim.impactRecovery, 0);
+    } else {
+      assert.ok(victim.vx > lightDeflection * 2 && victim.impactRecovery > 0);
+    }
   }
+});
+
+test('Midtown applies collision yaw over time and gives steering back as the tires recover', () => {
+  const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'timeTrial', p1Config, skipCountdown: true });
+  const [car] = sim.buggies;
+  const yaw = car.yaw;
+  car.impactYawRate = 2;
+  car.impactRecovery = 0.5;
+  stepRaceSimulation(sim, 1 / 60, [idleInput]);
+  assert.ok(car.yaw > yaw && car.yaw - yaw < 0.04);
+  assert.ok(car.impactYawRate < 2);
+  for (let i = 0; i < 62; i++) stepRaceSimulation(sim, 1 / 60, [idleInput]);
+  assert.equal(car.impactYawRate, 0);
+  assert.equal(car.impactRecovery, 0);
+});
+
+test('Midtown transfers speed during a complete simulation tick with real Rapier contacts', () => {
+  const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'splitscreen', p1Config, p2Config,
+    fillWithAi: false, skipCountdown: true });
+  const place = (car: typeof sim.buggies[number], s: number, speed: number) => {
+    const { x, y, z, sample } = trackToWorld('manhattan', s, 0);
+    Object.assign(car, { x, y, z, s, yaw: sample.yaw, speed, vx: sample.tx * speed, vz: sample.tz * speed });
+  };
+  const [rear, lead] = sim.buggies;
+  place(rear, 80, 37);
+  place(lead, 84.1, 23);
+  stepRaceSimulation(sim, 1 / 60, [idleInput, idleInput]);
+  assert.ok(rear.speed < 35 && lead.speed > 25);
+  assert.ok(sim.events.some((event) => event.type === 'collision'));
+});
+
+test('Midtown wall contact loses outward velocity without restoring the pre-impact speed', () => {
+  const sim = createRaceSimulation({ trackId: 'manhattan', mode: 'timeTrial', p1Config, skipCountdown: true });
+  const [car] = sim.buggies;
+  const world = trackToWorld('manhattan', 70, 11.0);
+  const { nx, nz } = world.sample;
+  Object.assign(car, { x: world.x, y: world.y, z: world.z, s: 70, yaw: Math.atan2(-nx, -nz), vx: nx * 36, vz: nz * 36, speed: 36 });
+  stepRaceSimulation(sim, 1 / 60, [idleInput]);
+  assert.ok(Math.abs(car.vx * nx + car.vz * nz) < 0.05);
+  assert.ok(Math.abs(car.speed) < 0.05);
+  assert.ok(sim.events.some((event) => event.type === 'crash'));
+  for (let i = 0; i < 4; i++) stepRaceSimulation(sim, 1 / 60, [idleInput]);
+  assert.ok(Math.abs(car.speed) < 0.05);
 });
 
 test('Midtown uses modern AI cars and accepts Echelon GT as a player car', () => {

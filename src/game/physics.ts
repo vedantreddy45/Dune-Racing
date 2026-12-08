@@ -201,6 +201,8 @@ export function createRaceSimulation(params: {
       shieldTimer: 0,
       spinOutTimer: 0,
       hitFlashTimer: 0,
+      impactYawRate: 0,
+      impactRecovery: 0,
       finished: false,
       finishTime: null,
       rank: idx + 1,
@@ -464,6 +466,7 @@ export function stepRaceSimulation(
   }
   for (const b of sim.buggies) {
     if (b.hitFlashTimer > 0) b.hitFlashTimer = Math.max(0, b.hitFlashTimer - dt);
+    if (b.impactRecovery > 0) b.impactRecovery = Math.max(0, b.impactRecovery - dt);
   }
 
   if (sim.hitstopTimer > 0) {
@@ -606,8 +609,16 @@ export function stepRaceSimulation(
       buggy.yaw = wrapAngle(buggy.yaw + turnRate * dt);
     }
 
+    if (manhattan && buggy.impactYawRate !== 0) {
+      const decay = buggy.grounded ? 8.8 : 3.4;
+      const damping = Math.exp(-decay * dt);
+      buggy.yaw = wrapAngle(buggy.yaw + buggy.impactYawRate * (1 - damping) / decay);
+      buggy.impactYawRate *= damping;
+      if (Math.abs(buggy.impactYawRate) < 0.002) buggy.impactYawRate = 0;
+    }
+
     const coordBefore = worldToTrackCoord(sim.trackId, buggy.x, buggy.z, sim.lengthMeters);
-    if (buggy.isHuman && buggy.grounded && !drifting && Math.abs(input.steer) < 0.08 && buggy.speed > 12) {
+    if (buggy.isHuman && buggy.grounded && !drifting && Math.abs(input.steer) < 0.08 && buggy.speed > 12 && Math.abs(buggy.impactYawRate) < 0.18) {
       const yawDiff = wrapAngle(coordBefore.sample.yaw - buggy.yaw);
       if (Math.abs(yawDiff) < 0.55) {
         buggy.yaw = wrapAngle(buggy.yaw + yawDiff * dt * 1.5);
@@ -621,7 +632,8 @@ export function stepRaceSimulation(
       buggy.nitroTimer > 0 ? 1.32 : wantsBoost ? 1.18 : buggy.shieldTimer > 0 ? 1.1 : 1.0;
     const throttleCap = input.throttle > 0.05 ? Math.min(1, input.throttle) : 1;
     const effectiveTopSpeed = buggy.stats.topSpeed * boostMult * offRoadPenalty * spinControlFactor * throttleCap * (1 + 0.058 * buggy.draftStrength);
-    const effectiveAccel = buggy.stats.acceleration * (wantsBoost || buggy.nitroTimer > 0 ? 1.45 : 1 + 0.14 * buggy.draftStrength);
+    const recoveryGrip = 1 - Math.min(0.48, buggy.impactRecovery * 0.8);
+    const effectiveAccel = buggy.stats.acceleration * recoveryGrip * (wantsBoost || buggy.nitroTimer > 0 ? 1.45 : 1 + 0.14 * buggy.draftStrength);
 
     if (input.throttle > 0.05) {
       if (buggy.speed < effectiveTopSpeed) {
@@ -653,7 +665,7 @@ export function stepRaceSimulation(
     const paved = track.biome === 'coast' || track.biome === 'urban';
     const cornerGrip = groundInfo.onRoad ? (cityHandling ? 15.2 : paved ? 11.5 : 9) : 5.2 * buggy.stats.offroadGrip;
     const longitudinalGrip = buggy.grounded ? 10 : 0.75;
-    const lateralGrip = buggy.grounded ? cornerGrip * (1 - (canSlide ? buggy.driftGrip * 0.79 : 0)) : 0.45;
+    const lateralGrip = buggy.grounded ? cornerGrip * recoveryGrip * (1 - (canSlide ? buggy.driftGrip * 0.79 : 0)) : 0.45;
     const nextForward = buggy.speed + (forwardSpeed - buggy.speed) * Math.exp(-longitudinalGrip * dt);
     const nextSide = sideSpeed * Math.exp(-lateralGrip * dt);
     buggy.vx = fx * nextForward - fz * nextSide;
@@ -700,7 +712,13 @@ export function stepRaceSimulation(
       }
       const inwardCorrection = wrapAngle(coordAfter.sample.yaw - buggy.yaw);
       if (!manhattan) buggy.yaw = wrapAngle(buggy.yaw + inwardCorrection * (cityHandling ? Math.min(0.15, normalSpeed * 0.008) : Math.min(0.38, normalSpeed * 0.023)));
-      buggy.speed *= 1 - Math.min(0.45, normalSpeed * 0.014);
+      if (manhattan) {
+        // Keep the projected wall response in the drivetrain. Reusing the old speed
+        // would drive the car back into the barrier on the next tick.
+        buggy.speed = buggy.vx * fx + buggy.vz * fz;
+      } else {
+        buggy.speed *= 1 - Math.min(0.45, normalSpeed * 0.014);
+      }
       if (normalSpeed > 3.2) {
         wallImpact = true;
         buggy.driftGrip *= 0.3;
@@ -709,13 +727,15 @@ export function stepRaceSimulation(
       }
       if (normalSpeed > 3.2 && buggy.hitFlashTimer <= 0) {
         const intensity = Math.min(1, normalSpeed / 18);
-        buggy.hitFlashTimer = 0.23;
+        const crash = manhattan && normalSpeed >= 14 && buggy.shieldTimer <= 0;
+        buggy.hitFlashTimer = crash ? 0.52 : 0.23;
+        if (crash) buggy.impactRecovery = Math.max(buggy.impactRecovery, 0.45);
         buggy.suspensionCompression = Math.max(buggy.suspensionCompression, intensity * 0.45);
         if (buggy.isHuman) {
           sim.cameraTrauma[buggy.humanIndex] = Math.min(1, (sim.cameraTrauma[buggy.humanIndex] ?? 0) + intensity * 0.55);
         }
         sim.events.push({
-          type: 'collision', buggyId: buggy.id, humanIndex: buggy.humanIndex, intensity,
+          type: crash ? 'crash' : 'collision', buggyId: buggy.id, humanIndex: buggy.humanIndex, intensity,
           x: buggy.x + nx * 0.9, y: buggy.y, z: buggy.z + nz * 0.9,
         });
       }

@@ -193,6 +193,8 @@ function serializeSimState(sim: RaceSimulation) {
       shieldTimer: b.shieldTimer,
       spinOutTimer: b.spinOutTimer,
       hitFlashTimer: b.hitFlashTimer,
+      impactYawRate: b.impactYawRate,
+      impactRecovery: b.impactRecovery,
       finished: b.finished,
       finishTime: b.finishTime,
       rank: b.rank,

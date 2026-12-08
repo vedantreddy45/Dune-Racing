@@ -37,6 +37,8 @@ export interface ServerBuggySnapshot {
   shieldTimer: number;
   spinOutTimer: number;
   hitFlashTimer: number;
+  impactYawRate?: number;
+  impactRecovery?: number;
   finished: boolean;
   finishTime: number | null;
   rank: number;

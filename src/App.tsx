@@ -56,7 +56,7 @@ function readInitialUrlParams(): {
   roomKey: string;
 } {
   if (typeof window === 'undefined') {
-    return { mainMode: 'multiplayer', multiplayerKind: 'online', distanceKm: 3, roomKey: '' };
+    return { mainMode: 'solo', multiplayerKind: 'online', distanceKm: 3, roomKey: '' };
   }
   const params = new URLSearchParams(window.location.search);
   const autostart = params.get('autostart') === '1';
@@ -73,13 +73,11 @@ function readInitialUrlParams(): {
   if (modeParam === 'timeTrial' || modeParam === 'driftAttack') {
     return { mainMode: modeParam, multiplayerKind: 'online', distanceKm, roomKey: '' };
   }
-  if (modeParam === 'solo') {
-    return { mainMode: 'solo', multiplayerKind: 'online', distanceKm, roomKey: '' };
-  }
-  if (modeParam === 'splitscreen' || autostart) {
+  if (modeParam === 'splitscreen' || (autostart && modeParam !== 'solo')) {
     return { mainMode: 'multiplayer', multiplayerKind: 'splitscreen', distanceKm, roomKey: '' };
   }
-  return { mainMode: 'multiplayer', multiplayerKind: 'online', distanceKm, roomKey: '' };
+  const mainMode = modeParam === 'online' || modeParam === 'multiplayer' ? 'multiplayer' : 'solo';
+  return { mainMode, multiplayerKind: 'online', distanceKm, roomKey: '' };
 }
 
 export default function App() {
@@ -90,7 +88,7 @@ export default function App() {
   const [multiplayerKind, setMultiplayerKind] = useState<MultiplayerKind>(
     initialParams.current.multiplayerKind,
   );
-  const [trackId, setTrackId] = useState<TrackId>('harbor');
+  const [trackId, setTrackId] = useState<TrackId>('manhattan');
   const [distanceKm, setDistanceKm] = useState<TrackDistanceKm>(initialParams.current.distanceKm);
   const [maxOpponents, setMaxOpponents] = useState<number>(3);
   const [aiDifficulty, setAiDifficulty] = useState(loadAiDifficulty);

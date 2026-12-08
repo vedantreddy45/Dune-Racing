@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AVENUE_SPACING, CITY_GRID_YAW, cityToWorld, STREET_SPACING, worldToCity } from '../game/manhattan';
 import { sampleTrackAt, trackToWorld, worldToTrackCoord } from '../game/tracks';
+import { midtownDistricts } from '../game/midtownLifePlan';
 import { buildMidtownStreetLife } from './midtownStreetLife';
 import { MIDTOWN_BUILDING_PROFILES } from './midtownBuildingProfiles';
 import facadeAtlasUrl from './assets/midtown-facades.png?url';
@@ -138,16 +139,7 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
   const put = (target: Batch, u: number, v: number, y: number, w: number, h: number, d: number, tint: string, yaw = CITY_GRID_YAW) => {
     target.items.push({ ...cityToWorld(u, v), y, w, h, d, yaw, tint });
   };
-  const districts = new Set<string>();
-  for (let s = -50; s < length + 280; s += 35) {
-    const sample = sampleTrackAt('manhattan', s, length);
-    const { u, v } = worldToCity(sample.x, sample.z);
-    const column = Math.floor(u / AVENUE_SPACING);
-    const row = Math.floor(v / STREET_SPACING);
-    for (let i = -1; i <= 1; i++) {
-      for (let j = -2; j <= 2; j++) districts.add(`${column + i},${row + j}`);
-    }
-  }
+  const districts = midtownDistricts(length);
 
   const palette = ['#394659', '#544951', '#5f574e', '#324861'];
   const towers = MIDTOWN_BUILDING_PROFILES.filter((p) => p[2] >= 75);
@@ -214,19 +206,22 @@ export function buildManhattanScenery(length: number, halfWidth: number) {
     for (const curb of [18, STREET_SPACING - 18]) {
       put(solid, midU, v0 + curb, -0.02, AVENUE_SPACING - 63, 0.36, 12, '#686b79');
     }
+    for (const curb of [18, AVENUE_SPACING - 18]) {
+      put(solid, u0 + curb, midV, -0.02, 12, 0.36, STREET_SPACING - 48, '#686b79');
+    }
     for (let seam = 34; seam < AVENUE_SPACING - 31; seam += 5) {
       for (const side of [16, STREET_SPACING - 16]) {
         put(paint, u0 + seam, v0 + side, 0.165, 0.045, 2.2, 1, '#525968');
       }
     }
     for (let lot = 0; lot < 5; lot++) {
-      const u = u0 + 30 + lot * 37.5 + random() * 4;
+      const u = u0 + 35 + lot * 35 + (random() - 0.5) * 2;
       const v = midV + (random() - 0.5) * 5;
       const near = cityToWorld(u, v);
       const route = worldToTrackCoord('manhattan', near.x, near.z, length);
       const pool = random() > 0.59 ? towers : MIDTOWN_BUILDING_PROFILES;
       const [front, depth, roof] = pool[Math.floor(random() * pool.length)];
-      const w = Math.min(34, front);
+      const w = Math.min(32, front);
       const d = Math.min(39, depth);
       const height = Math.min(245, roof);
       const style = Math.floor(random() * palette.length);

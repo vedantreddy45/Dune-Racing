@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { midtownDistricts, midtownRouteDistance, planMidtownStreetLife, TRAFFIC_TURN_RADIUS, TRAFFIC_VEHICLE_RADIUS } from './midtownLifePlan.ts';
 import { resolveManhattanImpact } from './manhattanImpact.ts';
 import { harborVehicleContact, initHarborPhysics } from './harborPhysics.ts';
 import assert from 'node:assert/strict';
@@ -106,6 +107,30 @@ test('Midtown stays level across the whole road and keeps both directions of cit
       }
     }
     assert.deepEqual([...turns].sort(), [-1, 0, 1]);
+  }
+});
+
+test('Midtown side-street traffic and sidewalks keep the closed course clear', () => {
+  const halfWidth = TRACK_LIST.find((track) => track.id === 'manhattan')!.halfWidth;
+  for (const length of [2000, 3000, 5000]) {
+    const { roads, sidewalks } = planMidtownStreetLife(midtownDistricts(length), length, halfWidth);
+    assert.ok(roads.length > 60 && sidewalks.length > 60, 'street activity extends along the route');
+    let approaches = 0;
+    for (const road of roads) {
+      const { u, v, alongU } = road;
+      for (let s = 0; s <= road.length; s += 1) {
+        const { metres } = midtownRouteDistance(u + (alongU ? s : 0), v + (alongU ? 0 : s), length);
+        assert.ok(metres >= halfWidth + TRAFFIC_TURN_RADIUS + TRAFFIC_VEHICLE_RADIUS);
+      }
+      if (midtownRouteDistance(u, v, length).metres < halfWidth + 18) approaches++;
+    }
+    assert.ok(approaches >= 6, 'vehicles approach visible side streets before turning away');
+    for (const path of sidewalks) {
+      for (let s = 0; s <= path.length; s += 2) {
+        const { metres } = midtownRouteDistance(path.u + (path.alongU ? s : 0), path.v + (path.alongU ? 0 : s), length);
+        assert.ok(metres >= halfWidth + 1.9, 'pedestrians and vendor carts stay outside the track');
+      }
+    }
   }
 });
 
